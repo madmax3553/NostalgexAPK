@@ -4,7 +4,13 @@
 // The rendered /guide HTML embeds all published days and works standalone as a static file
 // with zero callbacks to the home server.
 
-const { formatLocalTime, daypartOf } = require('./weekly-scheduler.cjs');
+const { formatLocalTime, daypartOf, zonedParts } = require('./weekly-scheduler.cjs');
+
+function utcOffsetMinutes(unixSeconds, timeZone) {
+  const p = zonedParts(unixSeconds, timeZone);
+  const localAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000;
+  return Math.round((localAsUtc - unixSeconds) / 60);
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -200,6 +206,7 @@ function renderWebGuide({ setup, catalog, days, weekMeta, selectedDay }) {
 
   const payload = {
     timeZone: tz,
+    utcOffsetMinutes: utcOffsetMinutes(Math.floor(Date.now() / 1000), tz),
     weekStartDate: weekMeta?.weekStartDate || allDates[0] || '',
     builtAt: weekMeta?.builtAt || null,
     selectedDay: selectedDay && allDates.includes(selectedDay) ? selectedDay : null,
@@ -306,9 +313,9 @@ const state = {
 };
 
 function pickTodayKey() {
-  const now = Math.floor(Date.now() / 1000) - 3 * 3600;
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: DATA.timeZone, year:'numeric', month:'2-digit', day:'2-digit' }).format(new Date(now * 1000));
-  if (DATA.dates.some(d => d.key === parts)) return parts;
+  const shifted = new Date(Date.now() + (DATA.utcOffsetMinutes - 180) * 60000);
+  const key = shifted.toISOString().slice(0, 10);
+  if (DATA.dates.some(d => d.key === key)) return key;
   return DATA.dates[0]?.key || '';
 }
 
@@ -321,8 +328,9 @@ const stripKeySet = new Set(DATA.strips.map(s => s.channelId + '|' + s.title.toL
 function renderHeader() {
   document.getElementById('subtitle').textContent =
     'Timezone: ' + DATA.timeZone + ' • ' + DATA.channels.length + ' Channels • ' + DATA.dates.length + ' Published Days';
+  const stationNow = new Date(Date.now() + DATA.utcOffsetMinutes * 60000);
   document.getElementById('clock').textContent = 'Station Clock: ' +
-    new Intl.DateTimeFormat('en-US', { timeZone: DATA.timeZone, weekday:'short', hour:'numeric', minute:'2-digit', hour12:true }).format(new Date());
+    new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday:'short', hour:'numeric', minute:'2-digit', hour12:true }).format(stationNow);
 }
 
 function renderOnNow() {
