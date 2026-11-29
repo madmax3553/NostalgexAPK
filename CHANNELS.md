@@ -86,7 +86,7 @@ _Retro cinema, action, sci-fi, comedy, family, crime and thrillers_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 1 | `1` | RETRO CINEMA | `#FF6B35` | Movies | 5 | no Animation/Animated/Anime, 1930-1999 · _time: blocks  _ |
+| 1 | `1` | RETRO CINEMA | `#FF6B35` | Movies | 5 | no Animation/Animated/Anime, 1930-1999 · _time: blocks R/NC-17/TV-MA before 21:00_ |
 | 2 | `2` | ACTION & SCI-FI | `#E63946` | Movies | 5 | incl Action/Adventure/Sci-Fi/Science Fiction/Fantasy/War +1 more, no Animation/Animated/Anime |
 | 3 | `3` | COMEDY & FAMILY | `#FFB703` | Movies | 5 | incl Comedy/Romance/Family, no Animation/Animated/Anime/Horror |
 | 4 | `4` | CRIME & THRILLERS | `#457B9D` | Movies | 5 | incl Crime/Thriller/Mystery/Drama, no Animation/Animated/Anime/Horror, 2000-2099 |

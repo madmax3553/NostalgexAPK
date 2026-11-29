@@ -189,12 +189,14 @@
         }
       },
       "timeRestrictions": {
-        "blockRatings": [
-          "R",
-          "NC-17",
-          "TV-MA"
-        ],
-        "beforeHour": 21
+        "blockRatings": {
+          "ratings": [
+            "R",
+            "NC-17",
+            "TV-MA"
+          ],
+          "blockBefore": 21
+        }
       }
     },
     {
