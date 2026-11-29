@@ -24,11 +24,9 @@ object Lineup {
         date: LocalDate,
     ): Result {
         val season = SeasonalChannels.apply(config, static, date)
-        val used = (season.remaining.map { it.number } + season.seasonal.map { it.definition.number }).toSet()
-        val plan = LibraryChannelPlanner.plan(items, season.remaining + season.seasonal.map(::runtimeOf), previous, used)
-        val generated = season.seasonal + plan.channels
+        val generated = season.seasonal
         val all = (season.remaining + generated.map(::runtimeOf)).sortedBy { it.number }
-        return Result(all, generated, plan.records)
+        return Result(all, generated, emptyList())
     }
 
     fun runtimeOf(g: GeneratedChannel) = ChannelRuntime(g.definition, g.pool)

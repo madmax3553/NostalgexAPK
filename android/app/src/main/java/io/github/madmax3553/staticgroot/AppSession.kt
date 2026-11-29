@@ -18,6 +18,7 @@ import java.time.Instant
 object AppSession {
     @Volatile var client: JellyfinClient? = null
     @Volatile var channels: List<ChannelRuntime> = emptyList()
+    @Volatile var itemsById: Map<String, io.github.madmax3553.staticgroot.channels.MediaItem> = emptyMap()
     @Volatile var commercials: List<io.github.madmax3553.staticgroot.jellyfin.CommercialClip> = emptyList()
     @Volatile var scheduler: ChannelScheduler? = null
     @Volatile var sharedStation: io.github.madmax3553.staticgroot.schedule.SharedStation? = null
@@ -31,6 +32,19 @@ object AppSession {
 
     fun notifySchedulesUpdated() {
         onSchedulesUpdated?.invoke()
+    }
+
+    /** Next sequential episode in the same series for Catch-Up / Binge Mode. */
+    fun nextEpisodeInSeries(item: io.github.madmax3553.staticgroot.channels.MediaItem): io.github.madmax3553.staticgroot.channels.MediaItem? {
+        if (item.type != io.github.madmax3553.staticgroot.channels.MediaType.EPISODE) return null
+        item.nextEpisodeId?.let { nextId -> itemsById[nextId]?.let { return it } }
+        val key = item.seriesId ?: item.title.lowercase()
+        val series = itemsById.values.filter {
+            it.type == io.github.madmax3553.staticgroot.channels.MediaType.EPISODE &&
+                (it.seriesId ?: it.title.lowercase()) == key
+        }.sortedWith(compareBy({ it.seTag ?: "" }, { it.id }))
+        val idx = series.indexOfFirst { it.id == item.id }
+        return if (idx >= 0 && idx + 1 < series.size) series[idx + 1] else null
     }
 
     /** What channel [runtime] is showing at [nowUnix]. Null when its pool is empty. */

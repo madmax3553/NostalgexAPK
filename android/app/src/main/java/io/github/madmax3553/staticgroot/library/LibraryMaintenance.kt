@@ -48,7 +48,7 @@ import java.util.concurrent.TimeUnit
 object LibraryMaintenance {
 
     private const val TAG = "StaticGroot"
-    const val HORIZON_DAYS = 3
+    const val HORIZON_DAYS = 7
     private const val FIRST_DELAY_S = 90L
     private const val TICK_S = 15 * 60L
     private const val PROBE_EVERY_S = 60 * 60L
@@ -249,6 +249,7 @@ object LibraryMaintenance {
             fullLoadAt = if (full) nowSec() else s.meta.fullLoadAt,
         )
         AppSession.channels = built.channels
+        AppSession.itemsById = lookup
         if (full) AppSession.commercials = commercials
         announce(s, stamp, items.size)
         runCatching { shared.publishCatalog(items) }
@@ -374,9 +375,9 @@ object LibraryMaintenance {
     private fun saveSnapshot(s: State) {
         val shared = AppSession.sharedStation
         val zone = AppSession.stationZone
-        val today = LocalDays.broadcastDate(nowSec(), zone).toString()
+        val yesterday = LocalDays.broadcastDate(nowSec(), zone).minusDays(1).toString()
         val pruned = synchronized(s.published) {
-            s.published.keys.removeAll { it.substringAfter('|') < today }
+            s.published.keys.removeAll { it.substringAfter('|') < yesterday }
             HashMap(s.published)
         }
         s.store.save(LaunchSnapshot(

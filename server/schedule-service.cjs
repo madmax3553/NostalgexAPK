@@ -7,6 +7,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { PlaybackProfiles } = require('./playback-profiles.cjs');
 const { FailureLog } = require('./failure-log.cjs');
+const {
+  fetchJellyfinLibrary,
+  buildBroadcastWeek,
+  nextMondayDate,
+  currentMondayDate,
+  zonedParts,
+} = require('./weekly-scheduler.cjs');
+const { buildDigest, renderWebGuide } = require('./web-guide.cjs');
 
 class StationStore {
   constructor(directory) {
@@ -168,6 +176,84 @@ class StationStore {
       return updated;
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
   }
+  lifecycle(station) {
+    return this.read(path.join(this.stationPath(station), 'lifecycle.json')) ||
+      { updatedAt: null, comingSoon: [], leavingSoon: [], doNotSchedule: [] };
+  }
+  setLifecycle(station, body) {
+    if (!body || typeof body !== 'object') throw new Error('Invalid lifecycle payload');
+    const cleanList = (arr) => Array.isArray(arr) ? arr.slice(0, 500) : [];
+    const value = {
+      updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : new Date().toISOString(),
+      comingSoon: cleanList(body.comingSoon),
+      leavingSoon: cleanList(body.leavingSoon),
+      doNotSchedule: cleanList(body.doNotSchedule),
+    };
+    const file = path.join(this.stationPath(station), 'lifecycle.json');
+    const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return value;
+  }
+  publishServerWeek(station, { week, items, commercials, timeZone, replaceSetup = true }) {
+    const stationDir = this.stationPath(station);
+    const setupFile = path.join(stationDir, 'setup.json');
+    const existingSetup = this.read(setupFile);
+    const channels = week.channels.map((def) => ({ id: def.id, name: def.name, enabled: true, definition: def }));
+    const generation = (existingSetup?.generation || 0) + (replaceSetup ? 1 : 0);
+    const nextSetup = {
+      version: (existingSetup?.version || 0) + 1,
+      timeZone: timeZone || existingSetup?.timeZone || 'America/Edmonton',
+      channels: replaceSetup ? channels : (existingSetup?.channels || channels),
+      generation,
+    };
+    const dir = generation ? path.join(stationDir, `generation-${generation}`) : stationDir;
+    fs.mkdirSync(dir, { recursive: true });
+    for (const d of week.days) {
+      const value = { schemaVersion: 1, channelId: d.channelId, dayKey: d.dayKey, publishedAt: Date.now(), blocks: d.blocks };
+      const f = path.join(dir, `${d.channelId}_${d.dayKey}.json`);
+      const tmp = `${f}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+      fs.renameSync(tmp, f);
+    }
+    const writeJson = (name, val) => {
+      const f = path.join(stationDir, name);
+      const tmp = `${f}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(val), { mode: 0o600 });
+      fs.renameSync(tmp, f);
+    };
+    writeJson('setup.json', nextSetup);
+    writeJson('cursors.json', week.cursors);
+    writeJson('week-meta.json', {
+      weekStartDate: week.weekStartDate,
+      weekDates: week.weekDates,
+      timeZone: nextSetup.timeZone,
+      strips: week.strips,
+      leavingSoon: week.leavingSoon,
+      comingSoon: week.comingSoon,
+      stats: week.stats,
+      builtAt: new Date().toISOString(),
+    });
+    const catalogMap = {};
+    for (const it of items) catalogMap[it.id] = it;
+    writeJson('catalog.json', catalogMap);
+    writeJson('catalog-full.json', { items, commercials, updatedAt: Date.now() });
+    return { setup: nextSetup, weekStartDate: week.weekStartDate, daysPublished: week.days.length, stats: week.stats };
+  }
+  activeDays(station) {
+    const setup = this.read(path.join(this.stationPath(station), 'setup.json'));
+    if (!setup) return [];
+    const dir = setup.generation ? path.join(this.stationPath(station), `generation-${setup.generation}`) : this.stationPath(station);
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir)
+      .filter((n) => /^\d+_\d{4}-\d{2}-\d{2}\.json$/.test(n))
+      .map((n) => this.read(path.join(dir, n)))
+      .filter(Boolean);
+  }
+  firstStationId() {
+    if (!fs.existsSync(this.directory)) return null;
+    return fs.readdirSync(this.directory).find((n) => /^[a-f0-9]{64}$/.test(n)) || null;
+  }
 }
 
 function createServer({ directory, token } = {}) {
@@ -186,7 +272,19 @@ function createServer({ directory, token } = {}) {
       if (got.length !== expected.length || !crypto.timingSafeEqual(got, expected)) return reply(401, { error: 'Unauthorized' });
     }
     try {
-      const parts = new URL(req.url, 'http://localhost').pathname.split('/').filter(Boolean);
+      const urlObj = new URL(req.url, 'http://localhost');
+      const parts = urlObj.pathname.split('/').filter(Boolean);
+      if (parts.length === 1 && parts[0] === 'guide' && req.method === 'GET') {
+        const station = urlObj.searchParams.get('station') || store.firstStationId();
+        if (!station) return reply(404, { error: 'No station published yet' });
+        const setup = store.read(path.join(store.stationPath(station), 'setup.json'));
+        const catalog = store.read(path.join(store.stationPath(station), 'catalog.json')) || {};
+        const weekMeta = store.read(path.join(store.stationPath(station), 'week-meta.json')) || {};
+        const days = store.activeDays(station);
+        const html = renderWebGuide({ setup, catalog, days, weekMeta, selectedDay: urlObj.searchParams.get('day') });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(html);
+      }
       if (parts[0] === 'v1' && parts[1] === 'apk' && parts.length === 2 && req.method === 'GET') {
         const apk = path.join(store.directory, 'app-debug.apk');
         if (!fs.existsSync(apk)) return reply(404, { error: 'APK not published' });
@@ -205,6 +303,52 @@ function createServer({ directory, token } = {}) {
         body = JSON.parse(Buffer.concat(chunks).toString());
       }
       const station = parts[2];
+      if (parts[3] === 'lifecycle' && parts.length === 4) {
+        if (req.method === 'GET') return reply(200, store.lifecycle(station));
+        if (req.method === 'POST') return reply(200, store.setLifecycle(station, body));
+      }
+      if (parts[3] === 'digest' && parts.length === 4 && req.method === 'GET') {
+        const setup = store.read(path.join(store.stationPath(station), 'setup.json'));
+        const catalog = store.read(path.join(store.stationPath(station), 'catalog.json')) || {};
+        const weekMeta = store.read(path.join(store.stationPath(station), 'week-meta.json')) || {};
+        const days = store.activeDays(station);
+        const host = req.headers.host ? `http://${req.headers.host}/guide?station=${station}` : null;
+        const digest = buildDigest({ station, weekMeta, setup, catalog, days, guideUrl: host });
+        const fmt = urlObj.searchParams.get('format') || 'json';
+        if (fmt === 'html') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          return res.end(digest.html);
+        }
+        if (fmt === 'text') {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          return res.end(digest.text);
+        }
+        return reply(200, digest);
+      }
+      if (parts[3] === 'build-week' && parts.length === 4 && req.method === 'POST') {
+        const jfUrl = body?.jellyfinUrl || process.env.JELLYFIN_URL;
+        const jfKey = body?.jellyfinApiKey || process.env.JELLYFIN_API_KEY;
+        const jfUser = body?.jellyfinUser || process.env.JELLYFIN_USER;
+        const lib = await fetchJellyfinLibrary({ url: jfUrl, apiKey: jfKey, userName: jfUser });
+        const tz = body?.timeZone || store.read(path.join(store.stationPath(station), 'setup.json'))?.timeZone || 'America/Edmonton';
+        const weekStartDate = body?.weekStartDate || currentMondayDate(Math.floor(Date.now() / 1000), tz);
+        const cursors = store.read(path.join(store.stationPath(station), 'cursors.json')) || {};
+        const lifecycle = store.lifecycle(station);
+        const week = buildBroadcastWeek({
+          items: lib.items, commercials: lib.commercials, weekStartDate, timeZone: tz, lifecycle, cursors,
+        });
+        const result = store.publishServerWeek(station, {
+          week, items: lib.items, commercials: lib.commercials, timeZone: tz,
+          replaceSetup: body?.replaceSetup !== false,
+        });
+        return reply(200, result);
+      }
+      if (parts[3] === 'catalog' && parts.length === 4 && req.method === 'GET') {
+        const full = store.read(path.join(store.stationPath(station), 'catalog-full.json'));
+        if (full) return reply(200, full);
+        const map = store.read(path.join(store.stationPath(station), 'catalog.json')) || {};
+        return reply(200, { items: Object.entries(map).map(([id, v]) => ({ id, ...v })), commercials: [] });
+      }
       if (parts[3] === 'catalog' && parts.length === 4 && req.method === 'POST') {
         if (!Array.isArray(body.items) || body.items.length > 100000) throw new Error('Invalid catalog');
         if (body.libraryRevision !== undefined && body.libraryRevision !== null &&
@@ -276,4 +420,32 @@ if (require.main === module) {
   const token = process.env.STATICGROOT_REQUIRE_TOKEN === '1' ? process.env.STATICGROOT_TOKEN : undefined;
   const server = createServer({ directory: process.env.STATICGROOT_DATA || '/data', token });
   server.listen(Number(process.env.PORT || 8787), process.env.HOST || '0.0.0.0', () => console.log('StaticGroot schedules listening'));
+  // Autonomous Thursday weekly build for next Monday's Broadcast Week when Jellyfin credentials are configured.
+  if (process.env.JELLYFIN_URL && process.env.JELLYFIN_API_KEY) {
+    const store = new StationStore(process.env.STATICGROOT_DATA || '/data');
+    const tz = process.env.STATION_TIMEZONE || 'America/Edmonton';
+    const checkThursday = async () => {
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const p = zonedParts(now, tz);
+        if (p.weekday !== 'Thu' || p.hour < 8) return;
+        const targetMonday = nextMondayDate(now, tz);
+        const lib = await fetchJellyfinLibrary({
+          url: process.env.JELLYFIN_URL, apiKey: process.env.JELLYFIN_API_KEY, userName: process.env.JELLYFIN_USER,
+        });
+        const meta = store.read(path.join(store.stationPath(lib.stationId), 'week-meta.json'));
+        if (meta?.weekStartDate === targetMonday) return;
+        const cursors = store.read(path.join(store.stationPath(lib.stationId), 'cursors.json')) || {};
+        const lifecycle = store.lifecycle(lib.stationId);
+        const week = buildBroadcastWeek({
+          items: lib.items, commercials: lib.commercials, weekStartDate: targetMonday, timeZone: tz, lifecycle, cursors,
+        });
+        store.publishServerWeek(lib.stationId, { week, items: lib.items, commercials: lib.commercials, timeZone: tz, replaceSetup: true });
+        console.log(`StaticGroot Thursday auto-build published Broadcast Week ${targetMonday}`);
+      } catch (err) {
+        console.error('Thursday auto-build failed:', err.message);
+      }
+    };
+    setInterval(checkThursday, 60 * 60 * 1000).unref();
+  }
 }

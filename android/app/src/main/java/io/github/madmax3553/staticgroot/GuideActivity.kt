@@ -127,6 +127,15 @@ class GuideActivity : Activity() {
         top.addView(info)
         top.addView(videoBox)
         grid = GuideGrid(this, { ch -> focused = ch; showInfo() }, { ch ->
+            if (grid.isLookingBack) {
+                val past = grid.focusedEntry()
+                if (past != null && !past.block.isBumper) {
+                    playback.playCatchUp(ch, past.item)
+                    showInfo()
+                    setFullscreen(true)
+                    return@GuideGrid
+                }
+            }
             if (playback.channel?.id == ch.id && (playback.player.isPlaying || playback.entry?.block?.isBumper == true)) setFullscreen(true)
             else { playback.tune(ch, force = true); showInfo() }
         }, { showSettings(focused?.id) })
@@ -259,6 +268,7 @@ class GuideActivity : Activity() {
                 bumper.channelName = playback.channel?.let { "CH ${it.number}  ${it.name}" }.orEmpty()
                 bumper.remainingSeconds = playback.bumperRemainingSeconds
                 bumper.upcoming = playback.comingNext()
+                bumper.promo = playback.entry?.block?.promo
                 bumper.invalidate()
             }
         }
@@ -467,12 +477,22 @@ class GuideActivity : Activity() {
         }
         fun refreshStatusBadge() {
             val isPaused = playback.paused
-            statusBadge.text = if (isPaused) "❚❚ PAUSED" else "● LIVE ON AIR"
-            statusBadge.setTextColor(if (isPaused) Color.rgb(255, 229, 0) else GrootBrand.CYAN)
+            val isCatchUp = playback.catchUpMode
+            statusBadge.text = when {
+                isPaused -> "❚❚ PAUSED"
+                isCatchUp -> "▶ CATCH-UP / BINGE"
+                else -> "● LIVE ON AIR"
+            }
+            val color = when {
+                isPaused -> Color.rgb(255, 229, 0)
+                isCatchUp -> Color.rgb(0, 221, 136)
+                else -> GrootBrand.CYAN
+            }
+            statusBadge.setTextColor(color)
             statusBadge.background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(0xFF161B28.toInt())
-                setStroke(dp(1), if (isPaused) Color.rgb(255, 229, 0) else GrootBrand.CYAN)
+                setStroke(dp(1), color)
             }
         }
         refreshStatusBadge()
@@ -528,6 +548,14 @@ class GuideActivity : Activity() {
         addControlPill("« 30S") { playback.seekBy(-REMOTE_SEEK_MS) }
 
         addControlPill("30S »") { playback.seekBy(REMOTE_SEEK_MS) }
+
+        if (item != null && playback.entry?.block?.isBumper != true) {
+            addControlPill("⏮ START OVER") {
+                ch?.let { playback.playCatchUp(it, item) }
+                refreshStatusBadge()
+                dialog.dismiss()
+            }
+        }
 
         addControlPill("● SYNC LIVE") {
             playback.returnToLive()

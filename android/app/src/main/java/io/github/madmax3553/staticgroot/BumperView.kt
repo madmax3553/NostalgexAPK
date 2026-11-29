@@ -12,6 +12,7 @@ import kotlin.math.sin
 class BumperView(context: Context) : View(context) {
     var channelName = ""
     var upcoming: List<String> = emptyList()
+    var promo: io.github.madmax3553.staticgroot.schedule.PromoCard? = null
     var remainingSeconds = 30L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val logo = resources.getFont(R.font.vt323_regular)
@@ -68,10 +69,24 @@ class BumperView(context: Context) : View(context) {
         GrootBrand.drawMark(canvas, paint, width * .12f, height * .06f, width * .76f, height * .30f)
         canvas.restore()
         line("STATICGROOT TELEVISION", .41f, 22f, GrootBrand.CYAN, true)
-        line(channelName, .51f, 20f, GrootBrand.BLUE)
-        line("COMING UP", .58f, 24f, Color.GRAY, true)
-        upcoming.take(3).forEachIndexed { index, title ->
-            line(title, .67f + index * .075f, 18f, Color.WHITE)
+        line(channelName, .50f, 20f, GrootBrand.BLUE)
+        val card = promo
+        if (card != null && card.headline.isNotBlank()) {
+            val badge = card.badge.ifBlank { "PROMO" }
+            val badgeColor = when (badge.uppercase()) {
+                "LEAVING SOON" -> Color.rgb(230, 57, 70)
+                "COMING SOON" -> Color.rgb(0, 221, 136)
+                else -> Color.rgb(255, 209, 102)
+            }
+            line(badge.uppercase(), .59f, 24f, badgeColor, true)
+            if (card.kicker.isNotBlank()) line(card.kicker, .66f, 16f, Color.LTGRAY)
+            line(card.headline, .74f, 22f, Color.WHITE)
+            if (card.subhead.isNotBlank()) line(card.subhead, .82f, 18f, GrootBrand.CYAN)
+        } else {
+            line("COMING UP", .58f, 24f, Color.GRAY, true)
+            upcoming.take(3).forEachIndexed { index, title ->
+                line(title, .67f + index * .075f, 18f, Color.WHITE)
+            }
         }
         val countdown = "%02d:%02d".format(remainingSeconds / 60, remainingSeconds % 60)
         line("NEXT PROGRAM IN $countdown", .94f, 20f, GrootBrand.CYAN, true)

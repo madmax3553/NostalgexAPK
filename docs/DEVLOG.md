@@ -3,6 +3,34 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-11-29 (9+1 channel lineup, server-side weekly scheduler, multi-part episodes, catch-up mode)
+
+**Why.** The 23-channel lineup spread a modest movie library across too many overlapping channels (several with under 10 titles), `GenerationReshuffler` rarely moved overlapping blocks because of its 60% window threshold and exact-duration swap rule, auto-generated 300+ series channels lingered on the shared service, multi-part ("to be continued") TV episodes were shuffled apart, and 22-minute sitcoms on a 30-minute grid produced 8 to 10 minute commercial breaks.
+
+**Shipped.** Nothing deployed yet. StaticGroot 0.1.39 (40) debug APK built locally; shared service image and TV installs are pending approval.
+
+**Changed.**
+- `channels.json` (v39) and `CHANNELS.md`: cut the everyday lineup to 9 curated channels (4 movie channels, 4 TV channels including a dedicated `SCI-FI TV` channel, and `TOONS`) plus the two seasonal bundles (`HOLIDAZE` in December, `FRIGHT NIGHT` in October). Disabled auto-generated 300+ library channels in `Lineup.kt`.
+- `scripts/jellyfin-inventory.mjs`: read-only Jellyfin inventory and channel sizing audit script.
+- `server/weekly-scheduler.cjs`, `server/web-guide.cjs`, `server/schedule-service.cjs`, `server/Dockerfile`: moved 7-day Broadcast Week (Monday 03:00 to Monday 03:00) scheduling, bumper promo authoring, and synced commercial clip assignment onto the shared service. Added three Dayparts (`Prime / Viewing`, `Working Hours` 08:00 to 15:00 Mon-Fri, `Overnight` 23:00 to 06:00) with persisted independent Progression Cursors per series, one Home Channel per TV series, unbreakable Multi-Part Story grouping (matching consecutive `(1)`/`(2)` and `Part 1`/`Part 2` titles even when base titles differ, plus overview cues), strict zero simultaneous cross-channel duplicates, 180-second max commercial breaks with tight-packed 3-episode sitcom blocks, Home Assistant lifecycle feed (`POST /v1/stations/{station}/lifecycle` with 7-day prune cutoff and 7-21 day leaving-soon promos), Thursday auto-build, `GET /guide` weekly TV guide page, `GET /v1/stations/{station}/digest`, and `GET /v1/stations/{station}/catalog`.
+- Android TV (`BumperView.kt`, `GuideGrid.kt`, `GuideActivity.kt`, `TunerPlayback.kt`, `DailySchedule.kt`, `SharedStation.kt`, `StationTiming.kt`, `LibraryMaintenance.kt`, `AppSession.kt`, `MediaItem.kt`): render server-authored promo cards in `BumperView`, play server-assigned synced commercial clips during breaks, cap fallback breaks at 180s, extend horizon to 7 days, add 1-hour EPG lookback in `GuideGrid`, and add in-app Catch-Up / Binge Mode (start from `0:00` with auto-advance to the next sequential episode and `SYNC LIVE` to return).
+- `GLOSSARY.md`, `docs/HA-INTEGRATION-PROMPT.md`, `CLAUDE.md`, `docs/agents/`: recorded canonical domain vocabulary, Home Assistant integration prompt, and agent skills configuration.
+
+**Measured.** Against a test library of ~2,400 items (210 movies, 69 series) on a local scratch service:
+- Full 7-day Broadcast Week built in 6.9 s across 9 channels (63 channel-days, 5,590 blocks).
+- Simultaneous cross-channel duplicates: 0.
+- Multi-part episode groups scheduled: 22, split across day boundaries: 0.
+- Max between-program commercial break: 180 s, with 248 tight-packed 3-episode sitcom blocks.
+- `POST /lifecycle`, `POST /build-week`, `GET /catalog`, `GET /guide` (75 KB HTML), and `GET /digest` all returned HTTP 200.
+- `./gradlew :app:assembleDebug` succeeded on JDK 17; `npm run check` passed.
+
+**Half-done.**
+- Not yet deployed to the shared service container or installed on the TVs.
+- Catch-Up / Binge Mode, 1-hour lookback, synced commercial breaks, and server-authored bumper promo cards are unverified on real TV hardware.
+- Home Assistant lifecycle push and Thursday digest email automation live in a separate HA repo (prompt saved in `docs/HA-INTEGRATION-PROMPT.md`).
+
+**Next.** Deploy the updated shared service container (with `JELLYFIN_URL` and `JELLYFIN_API_KEY` env vars), trigger the initial `POST /build-week` to replace `setup.json` with the 9+1 lineup, and install 0.1.39 (40) on the TVs after approval.
+
 ## 2026-11-20 (failed streams recorded on the shared service, spinner while tuning)
 
 **Why.** Streams still fail to start on the Sony Android TV, and the TV's own log could not

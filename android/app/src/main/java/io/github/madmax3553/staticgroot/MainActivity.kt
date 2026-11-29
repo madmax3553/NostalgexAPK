@@ -331,6 +331,7 @@ class MainActivity : Activity() {
         AppSession.client = client
         AppSession.commercials = commercials
         AppSession.channels = channels
+        AppSession.itemsById = items.associateBy { it.id }
         AppSession.sharedStation = shared
         AppSession.lastChannelId = displaySettings.lastChannelId
         val publishedMap = HashMap<String, List<io.github.madmax3553.staticgroot.schedule.StoredBlock>>()
@@ -511,6 +512,7 @@ class MainActivity : Activity() {
             AppSession.client = client
             AppSession.commercials = snapshot.commercials
             AppSession.channels = runtimeChannels
+            AppSession.itemsById = lookup
             AppSession.sharedStation = shared
             AppSession.lastChannelId = runtimeChannels[targetIdx].id
             displaySettings.lastChannelId = runtimeChannels[targetIdx].id

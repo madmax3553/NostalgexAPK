@@ -11,7 +11,7 @@ import io.github.madmax3553.staticgroot.channels.MediaType
  * soon enough before a grid line still land on it, so the schedule re-syncs.
  */
 object StationTiming {
-    const val MAX_BREAK_SECONDS = 600L
+    const val MAX_BREAK_SECONDS = 180L
     private const val FINE_GRID = 300L
 
     /**

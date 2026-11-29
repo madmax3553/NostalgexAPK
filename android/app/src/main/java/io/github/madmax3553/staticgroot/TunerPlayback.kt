@@ -66,6 +66,8 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
     private var observationSent = false
     var paused = false
         private set
+    var catchUpMode = false
+        private set
     private var pausedAt = 0L
     /** Which file of a disc-stacked movie is loaded, and where it begins in the whole movie. */
     /** Items whose transcode did not start, retried as direct play. Per process, so a restart tries the transcode again. */
@@ -107,7 +109,31 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
         changed()
     }
 
-    fun returnToLive() { channel?.let { tune(it, force = true) } }
+    fun returnToLive() {
+        catchUpMode = false
+        channel?.let { tune(it, force = true) }
+    }
+
+    /** Catch-Up / Binge Mode: plays [item] from 0:00 outside linear time and auto-advances episodes. */
+    fun playCatchUp(target: ChannelRuntime, item: io.github.madmax3553.staticgroot.channels.MediaItem) {
+        if (!active || released) return
+        val now = System.currentTimeMillis() / 1000
+        generation++
+        paused = false
+        catchUpMode = true
+        val token = generation
+        ads.clear()
+        commercialPlaying = false
+        player.stop()
+        endSession()
+        if (channel?.id != target.id) previousChannel = channel
+        channel = target
+        val dur = (item.duration.coerceAtLeast(1) * 60L)
+        val block = io.github.madmax3553.staticgroot.schedule.Block(item, now, now + dur)
+        entry = ScheduleEntry(block, isNowPlaying = true)
+        changed()
+        resolve(entry!!, 0L, token)
+    }
 
     /** Moves within the loaded program. Ignored for commercials and bumpers, which are not seekable. */
     fun seekBy(deltaMs: Long) {
@@ -208,10 +234,11 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
         val now = System.currentTimeMillis() / 1000
         val schedule = AppSession.scheduleFor(target, now)
         val program = schedule?.nowPlaying
-        if (!force && channel?.id == target.id && entry?.block == program?.block &&
+        if (!force && !catchUpMode && channel?.id == target.id && entry?.block == program?.block &&
             (pending || player.playbackState != Player.STATE_IDLE)) return
         generation++
         paused = false
+        catchUpMode = false
         val token = generation
         ads.clear()
         commercialPlaying = false
@@ -238,8 +265,16 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
             bumperDeadline = android.os.SystemClock.elapsedRealtime() +
                 (program.endUnix - program.startUnix - elapsed).coerceAtLeast(0) * 1000
             ads.clear()
-            ads.addAll(io.github.madmax3553.staticgroot.jellyfin.CommercialClips.fit(
-                AppSession.commercials.shuffled(), bumperRemainingSeconds))
+            val assigned = program.block.commercials
+            if (assigned.isNotEmpty()) {
+                assigned.forEach { clip ->
+                    ads.add(io.github.madmax3553.staticgroot.jellyfin.CommercialClip(
+                        clip.itemId, "", clip.durationSeconds.toLong()))
+                }
+            } else {
+                ads.addAll(io.github.madmax3553.staticgroot.jellyfin.CommercialClips.fit(
+                    AppSession.commercials.shuffled(), bumperRemainingSeconds))
+            }
             status("")
             changed()
             handler.removeCallbacks(bumperTick)
@@ -334,10 +369,19 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
         }
     }
 
-    /** Natural end joins the next program from its beginning, as on tvOS. */
+    /** Natural end joins the next program from its beginning, or next episode in Catch-Up / Binge Mode. */
     private fun advance() {
         val target = channel ?: return
         val current = entry ?: return
+        if (catchUpMode) {
+            val nextEp = AppSession.nextEpisodeInSeries(current.item)
+            if (nextEp != null) {
+                playCatchUp(target, nextEp)
+            } else {
+                returnToLive()
+            }
+            return
+        }
         val schedule = AppSession.scheduleFor(target, current.endUnix)
         val next = schedule?.entries?.firstOrNull { it.startUnix >= current.endUnix }
         if (next == null) { tune(target, true); return }
@@ -409,7 +453,7 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
                         reportObservation("success")
                 }
             }
-            if (!commercialPlaying && current != null && !current.block.isBumper && player.isPlaying) {
+            if (!catchUpMode && !commercialPlaying && current != null && !current.block.isBumper && player.isPlaying) {
                 val target = channel
                 val next = target?.let { AppSession.scheduleFor(it, current.endUnix) }
                     ?.entries?.firstOrNull { it.startUnix >= current.endUnix }

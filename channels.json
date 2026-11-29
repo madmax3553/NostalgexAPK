@@ -1,5 +1,5 @@
 {
-  "version": 38,
+  "version": 39,
   "exclusiveRules": [
     {
       "channelIDs": [
@@ -88,7 +88,7 @@
         "Anime"
       ],
       "channelIDs": [
-        18
+        9
       ],
       "manifestExclusive": true
     },
@@ -112,50 +112,33 @@
   ],
   "bundles": [
     {
-      "id": "nostalgex",
-      "name": "RETRO CABLE",
-      "description": "Rewatchables, VHS, DVD and late night, the way cable used to run",
+      "id": "movies",
+      "name": "MOVIES",
+      "description": "Retro cinema, action, sci-fi, comedy, family, crime and thrillers",
       "channelIDs": [
         1,
         2,
         3,
-        4,
-        5
-      ]
-    },
-    {
-      "id": "movies",
-      "name": "MOVIES",
-      "description": "Comedy, action, sci-fi, crime, romance and the greats",
-      "channelIDs": [
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12
+        4
       ]
     },
     {
       "id": "tv",
       "name": "TV",
-      "description": "Sitcoms, drama, crime, docs and reality",
+      "description": "Sitcoms, sci-fi, crime, action, drama and westerns",
       "channelIDs": [
-        13,
-        14,
-        15,
-        16,
-        17
+        5,
+        6,
+        7,
+        8
       ]
     },
     {
       "id": "kids",
-      "name": "KIDS & FAMILY",
-      "description": "Cartoons and family movies",
+      "name": "TOONS",
+      "description": "Cartoons, anime and animated films",
       "channelIDs": [
-        18,
-        19
+        9
       ]
     },
     {
@@ -187,679 +170,213 @@
     {
       "id": 1,
       "number": 1,
-      "name": "REWATCHABLES",
-      "colorHex": "#FFE500",
-      "category": "nostalgex",
+      "name": "RETRO CINEMA",
+      "colorHex": "#FF6B35",
+      "category": "movies",
       "minItems": 5,
       "rules": {
-        "rewatched": true
+        "type": "movie",
+        "yearRange": {
+          "min": 1930,
+          "max": 1999
+        },
+        "genres": {
+          "exclude": [
+            "Animation",
+            "Animated",
+            "Anime"
+          ]
+        }
+      },
+      "timeRestrictions": {
+        "blockRatings": [
+          "R",
+          "NC-17",
+          "TV-MA"
+        ],
+        "beforeHour": 21
       }
     },
     {
       "id": 2,
       "number": 2,
-      "name": "VHS VAULT",
-      "colorHex": "#E67E22",
-      "category": "nostalgex",
+      "name": "ACTION & SCI-FI",
+      "colorHex": "#E63946",
+      "category": "movies",
       "minItems": 5,
       "rules": {
         "type": "movie",
-        "yearRange": {
-          "min": 1980,
-          "max": 1999
-        }
-      },
-      "timeRestrictions": {
-        "blockRatings": {
-          "ratings": [
-            "R",
-            "NC-17"
+        "genres": {
+          "include": [
+            "Action",
+            "Adventure",
+            "Sci-Fi",
+            "Science Fiction",
+            "Fantasy",
+            "War",
+            "Western"
           ],
-          "blockBefore": 21
+          "exclude": [
+            "Animation",
+            "Animated",
+            "Anime"
+          ]
         }
       }
     },
     {
       "id": 3,
       "number": 3,
-      "name": "DVD SHELF",
-      "colorHex": "#C0392B",
-      "category": "nostalgex",
+      "name": "COMEDY & FAMILY",
+      "colorHex": "#FFB703",
+      "category": "movies",
       "minItems": 5,
       "rules": {
         "type": "movie",
-        "yearRange": {
-          "min": 2000,
-          "max": 2009
+        "genres": {
+          "include": [
+            "Comedy",
+            "Romance",
+            "Family"
+          ],
+          "exclude": [
+            "Animation",
+            "Animated",
+            "Anime",
+            "Horror"
+          ]
         }
       }
     },
     {
       "id": 4,
       "number": 4,
-      "name": "LATE NIGHT",
-      "colorHex": "#6C1C8A",
-      "category": "nostalgex",
-      "minItems": 3,
+      "name": "CRIME & THRILLERS",
+      "colorHex": "#457B9D",
+      "category": "movies",
+      "minItems": 5,
       "rules": {
         "type": "movie",
+        "yearRange": {
+          "min": 2000,
+          "max": 2099
+        },
         "genres": {
           "include": [
-            "Horror",
-            "Thriller"
+            "Crime",
+            "Thriller",
+            "Mystery",
+            "Drama"
           ],
           "exclude": [
-            "Family",
-            "Kids",
-            "Children",
             "Animation",
             "Animated",
-            "Comedy"
+            "Anime",
+            "Horror"
           ]
-        },
-        "keywords": [
-          "cult film",
-          "slasher",
-          "midnight movie",
-          "erotic thriller",
-          "exploitation",
-          "grindhouse",
-          "giallo",
-          "body horror",
-          "splatter",
-          "psychological thriller"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Horror",
-          "Thriller"
-        ],
-        "keywordGatedGenres": [
-          "Thriller"
-        ],
-        "yearRange": {
-          "min": 1975,
-          "max": 2009
-        },
-        "contentRatings": [
-          "R",
-          "NC-17",
-          "PG-13"
-        ]
-      },
-      "timeRestrictions": {
-        "blockRatings": {
-          "ratings": [
-            "R",
-            "NC-17"
-          ],
-          "blockBefore": 21
         }
       }
     },
     {
       "id": 5,
       "number": 5,
-      "name": "SATURDAY MATINEE",
-      "colorHex": "#B9770E",
-      "category": "nostalgex",
-      "minItems": 5,
+      "name": "SITCOMS",
+      "colorHex": "#F4A261",
+      "category": "tv",
+      "minItems": 10,
       "rules": {
-        "type": "movie",
+        "type": "episode",
         "genres": {
           "include": [
-            "Western",
-            "War",
-            "War & Politics",
-            "Adventure",
-            "Drama",
-            "Action",
-            "Crime",
-            "Mystery",
-            "Thriller",
-            "Science Fiction",
-            "Fantasy",
-            "Musical"
+            "Comedy"
           ],
           "exclude": [
-            "Family",
-            "Kids",
-            "Children",
             "Animation",
-            "Animated"
+            "Animated",
+            "Anime",
+            "Horror"
           ]
-        },
-        "yearRange": {
-          "min": 1930,
-          "max": 1979
         }
       }
     },
     {
       "id": 6,
       "number": 6,
-      "name": "LOL",
-      "colorHex": "#F1C40F",
-      "category": "movies",
-      "minItems": 5,
+      "name": "SCI-FI TV",
+      "colorHex": "#00B4D8",
+      "category": "tv",
+      "minItems": 10,
       "rules": {
-        "type": "movie",
+        "type": "episode",
         "genres": {
           "include": [
-            "Comedy"
+            "Sci-Fi",
+            "Science Fiction",
+            "Sci-Fi & Fantasy",
+            "Fantasy"
           ],
           "exclude": [
-            "Horror",
-            "War",
-            "History",
-            "Documentary",
-            "Family",
-            "Kids",
-            "Children"
+            "Animation",
+            "Animated",
+            "Anime"
           ]
-        },
-        "keywordsExclude": [
-          "dark comedy",
-          "black comedy",
-          "satire"
-        ],
-        "ratingMin": 6
+        }
       }
     },
     {
       "id": 7,
       "number": 7,
-      "name": "ACTION",
-      "colorHex": "#E74C3C",
-      "category": "movies",
-      "minItems": 5,
+      "name": "CRIME & ACTION TV",
+      "colorHex": "#E76F51",
+      "category": "tv",
+      "minItems": 10,
       "rules": {
-        "type": "movie",
+        "type": "episode",
         "genres": {
           "include": [
+            "Crime",
             "Action",
-            "Adventure",
-            "War",
-            "War & Politics",
-            "Western"
+            "Action & Adventure",
+            "Mystery",
+            "Thriller"
           ],
           "exclude": [
-            "Family",
-            "Kids",
-            "Children",
             "Animation",
             "Animated",
-            "Fantasy",
-            "Science Fiction",
-            "Comedy"
+            "Anime"
           ]
-        },
-        "keywords": [
-          "one man army",
-          "action hero",
-          "shootout",
-          "explosion",
-          "hostage",
-          "mercenary",
-          "terrorism",
-          "special forces",
-          "revenge",
-          "vigilante",
-          "martial arts",
-          "hand-to-hand combat",
-          "assassin",
-          "car chase",
-          "heist",
-          "chase",
-          "gunfight"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Action",
-          "Thriller",
-          "Adventure"
-        ],
-        "yearRange": {
-          "min": 1980
-        },
-        "durationRange": {
-          "min": 80
         }
       }
     },
     {
       "id": 8,
       "number": 8,
-      "name": "SCI-FI & FANTASY",
-      "colorHex": "#16A0C8",
-      "category": "movies",
-      "minItems": 5,
+      "name": "DRAMA & WESTERN TV",
+      "colorHex": "#6C757D",
+      "category": "tv",
+      "minItems": 10,
       "rules": {
-        "type": "movie",
+        "type": "episode",
         "genres": {
           "include": [
-            "Science Fiction",
-            "Fantasy"
+            "Drama",
+            "Western",
+            "Documentary",
+            "History",
+            "Biography",
+            "War"
           ],
           "exclude": [
             "Animation",
             "Animated",
-            "Family",
-            "Kids",
-            "Children"
+            "Anime"
           ]
-        },
-        "keywords": [
-          "dystopia",
-          "alien",
-          "cyberpunk",
-          "space travel",
-          "artificial intelligence (a.i.)",
-          "android",
-          "space opera",
-          "spacecraft",
-          "sword and sorcery",
-          "magic",
-          "good versus evil",
-          "fairy tale",
-          "castle",
-          "swordplay",
-          "witch"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Science Fiction",
-          "Fantasy"
-        ],
-        "yearRange": {
-          "min": 1980
         }
       }
     },
     {
       "id": 9,
       "number": 9,
-      "name": "CRIME & THRILLERS",
-      "colorHex": "#A93226",
-      "category": "movies",
-      "minItems": 5,
-      "rules": {
-        "type": "movie",
-        "genres": {
-          "include": [
-            "Crime",
-            "Thriller",
-            "Mystery"
-          ],
-          "exclude": [
-            "Horror",
-            "Documentary",
-            "Family",
-            "Kids",
-            "Children",
-            "Animation",
-            "Animated"
-          ]
-        },
-        "keywords": [
-          "gangster",
-          "mafia",
-          "organized crime",
-          "neo-noir",
-          "drug trafficking",
-          "heist",
-          "murder",
-          "psychological thriller",
-          "suspense",
-          "investigation",
-          "psychopath",
-          "serial killer",
-          "detective",
-          "whodunit",
-          "murder mystery"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Crime",
-          "Thriller",
-          "Mystery"
-        ],
-        "yearRange": {
-          "min": 1980
-        }
-      }
-    },
-    {
-      "id": 10,
-      "number": 10,
-      "name": "DATE NIGHT",
-      "colorHex": "#FF85A1",
-      "category": "movies",
-      "minItems": 5,
-      "rules": {
-        "type": "movie",
-        "genres": {
-          "include": [
-            "Romance"
-          ],
-          "exclude": [
-            "Horror",
-            "Thriller",
-            "Action",
-            "Animation",
-            "Animated",
-            "Family",
-            "Kids",
-            "Children"
-          ]
-        },
-        "keywords": [
-          "love story",
-          "forbidden love",
-          "passion",
-          "affair",
-          "romance film",
-          "tragic romance",
-          "star-crossed lovers"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Romance"
-        ]
-      }
-    },
-    {
-      "id": 11,
-      "number": 11,
-      "name": "ALL TIME GREATS",
-      "colorHex": "#FFD700",
-      "category": "movies",
-      "minItems": 5,
-      "rules": {
-        "type": "movie",
-        "ratingMin": 8,
-        "durationRange": {
-          "min": 60
-        },
-        "editorialOverrides": [
-          "The Godfather",
-          "Schindler's List",
-          "Parasite",
-          "Moonlight",
-          "Casablanca",
-          "On the Waterfront",
-          "My Fair Lady",
-          "The Sound of Music",
-          "Lawrence of Arabia",
-          "West Side Story",
-          "The English Patient",
-          "Titanic",
-          "Forrest Gump",
-          "The Silence of the Lambs",
-          "American Beauty",
-          "Gladiator",
-          "Chicago",
-          "Million Dollar Baby",
-          "The Departed",
-          "No Country for Old Men",
-          "Slumdog Millionaire",
-          "The King's Speech",
-          "The Artist",
-          "Argo",
-          "12 Years a Slave",
-          "Birdman",
-          "Spotlight",
-          "The Shape of Water",
-          "Green Book",
-          "Nomadland",
-          "CODA",
-          "Everything Everywhere All at Once",
-          "Oppenheimer",
-          "Anora",
-          "One Flew Over the Cuckoo's Nest",
-          "Rocky",
-          "Rain Man",
-          "Driving Miss Daisy",
-          "Braveheart",
-          "Shakespeare in Love",
-          "A Beautiful Mind",
-          "Crash",
-          "The Hurt Locker",
-          "The Revenant"
-        ]
-      }
-    },
-    {
-      "id": 12,
-      "number": 12,
-      "name": "FRESH",
-      "colorHex": "#F72585",
-      "category": "movies",
-      "minItems": 1,
-      "rules": {
-        "addedWithinDays": 30,
-        "genres": {
-          "include": [
-            "Action",
-            "Adventure",
-            "Animation",
-            "Anime",
-            "Biography",
-            "Cartoon",
-            "Children",
-            "Comedy",
-            "Crime",
-            "Documentary",
-            "Docuseries",
-            "Drama",
-            "Fantasy",
-            "History",
-            "Holiday",
-            "Horror",
-            "Kids",
-            "Music",
-            "Musical",
-            "Mystery",
-            "News",
-            "Romance",
-            "Science Fiction",
-            "Sport",
-            "Talk Show",
-            "Thriller",
-            "War",
-            "War & Politics",
-            "Western"
-          ]
-        }
-      },
-      "isPremiereChannel": true
-    },
-    {
-      "id": 13,
-      "number": 13,
-      "name": "SITCOMS",
-      "colorHex": "#9B59B6",
-      "category": "tv",
-      "minItems": 10,
-      "rules": {
-        "type": "episode",
-        "genres": {
-          "include": [
-            "Comedy"
-          ],
-          "exclude": [
-            "Animation",
-            "Anime",
-            "Kids",
-            "Children",
-            "Family"
-          ]
-        },
-        "keywords": [
-          "sitcom",
-          "ensemble cast",
-          "workplace comedy",
-          "family sitcom",
-          "apartment",
-          "laugh track",
-          "multicamera"
-        ]
-      }
-    },
-    {
-      "id": 14,
-      "number": 14,
-      "name": "DRAMA TV",
-      "colorHex": "#5A3E8A",
-      "category": "tv",
-      "minItems": 10,
-      "rules": {
-        "type": "episode",
-        "genres": {
-          "include": [
-            "Drama"
-          ],
-          "exclude": [
-            "Animation",
-            "Comedy",
-            "Documentary",
-            "Horror",
-            "Reality",
-            "Kids",
-            "Children",
-            "Family"
-          ]
-        },
-        "keywords": [
-          "drama series",
-          "prestige drama",
-          "limited series",
-          "critically acclaimed",
-          "character study"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Drama"
-        ]
-      }
-    },
-    {
-      "id": 15,
-      "number": 15,
-      "name": "CRIME TV",
-      "colorHex": "#784212",
-      "category": "tv",
-      "minItems": 3,
-      "rules": {
-        "type": "episode",
-        "genres": {
-          "include": [
-            "Crime",
-            "Documentary",
-            "Docuseries"
-          ],
-          "exclude": [
-            "Animation",
-            "Animated",
-            "Family",
-            "Kids",
-            "Children"
-          ]
-        },
-        "keywords": [
-          "police procedural",
-          "crime investigation",
-          "murder investigation",
-          "detective",
-          "homicide detective",
-          "criminal investigation",
-          "true crime",
-          "serial killer",
-          "murder",
-          "murderer",
-          "investigation",
-          "police investigation",
-          "cold case",
-          "forensic",
-          "unsolved",
-          "kidnapping",
-          "organized crime",
-          "scam",
-          "cult",
-          "fraud",
-          "heist"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Crime",
-          "Documentary",
-          "Docuseries"
-        ],
-        "keywordGatedGenres": [
-          "Documentary",
-          "Docuseries"
-        ]
-      }
-    },
-    {
-      "id": 16,
-      "number": 16,
-      "name": "DOCS",
-      "colorHex": "#2E86C1",
-      "category": "tv",
-      "minItems": 5,
-      "rules": {
-        "genres": {
-          "include": [
-            "Documentary",
-            "Docuseries",
-            "History",
-            "Biography"
-          ],
-          "exclude": [
-            "Animation",
-            "Animated",
-            "Family",
-            "Kids",
-            "Children"
-          ]
-        },
-        "keywords": [
-          "nature",
-          "biography",
-          "based on true story",
-          "food",
-          "wildlife",
-          "history",
-          "science"
-        ],
-        "keywordsRequireAnyGenre": [
-          "Documentary"
-        ],
-        "keywordsExclude": [
-          "true crime",
-          "serial killer",
-          "murder"
-        ]
-      }
-    },
-    {
-      "id": 17,
-      "number": 17,
-      "name": "REALITY TV",
-      "colorHex": "#FF4500",
-      "category": "tv",
-      "minItems": 5,
-      "rules": {
-        "type": "episode",
-        "genres": {
-          "include": [
-            "Reality",
-            "Reality-TV",
-            "Docuseries",
-            "Game Show",
-            "Game-Show",
-            "Competition"
-          ]
-        }
-      }
-    },
-    {
-      "id": 18,
-      "number": 18,
       "name": "TOONS",
       "colorHex": "#00DD88",
       "category": "kids",
@@ -878,30 +395,8 @@
       }
     },
     {
-      "id": 19,
-      "number": 19,
-      "name": "FAMILY HOUR",
-      "colorHex": "#00C4FF",
-      "category": "kids",
-      "minItems": 5,
-      "rules": {
-        "type": "movie",
-        "genres": {
-          "requireAll": [
-            "Family"
-          ]
-        },
-        "contentRatings": [
-          "G",
-          "PG",
-          "PG-13"
-        ],
-        "allowUnrated": true
-      }
-    },
-    {
       "id": 130,
-      "number": 20,
+      "number": 10,
       "name": "HOLIDAZE",
       "colorHex": "#C41E3A",
       "category": "seasonal",
@@ -1038,7 +533,7 @@
     },
     {
       "id": 413,
-      "number": 21,
+      "number": 11,
       "name": "CHRISTMAS TV",
       "colorHex": "#27AE60",
       "category": "seasonal",
@@ -1068,7 +563,7 @@
     },
     {
       "id": 141,
-      "number": 22,
+      "number": 12,
       "name": "FRIGHT NIGHT",
       "colorHex": "#8B0000",
       "category": "seasonal",
@@ -1083,7 +578,7 @@
     },
     {
       "id": 131,
-      "number": 23,
+      "number": 13,
       "name": "SCREAM KIDS",
       "colorHex": "#FF8C00",
       "category": "seasonal",

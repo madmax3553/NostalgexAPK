@@ -67,4 +67,8 @@ data class MediaItem(
     val mediaSourceId: String? = null,
     /** The files of a disc-stacked movie, in order. Empty for everything else. */
     val parts: List<MediaPart> = emptyList(),
+    /** Next sequential episode in the same series, populated by the server or local series sort. */
+    val nextEpisodeId: String? = null,
+    /** Shared group id for episodes that belong to a Multi-Part Story. */
+    val multiPartGroup: String? = null,
 )

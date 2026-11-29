@@ -93,6 +93,18 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
         requestFocus()
     }
 
+    val isLookingBack: Boolean get() = slotOffset < 0
+
+    /** Entry at the left edge of the visible window on the focused row (for 1-hour Catch-Up). */
+    fun focusedEntry(): io.github.madmax3553.staticgroot.schedule.ScheduleEntry? {
+        val ch = channels.getOrNull(index) ?: return null
+        val targetTime = windowStart + slotOffset * 1800
+        return schedules[ch.id]?.entries.orEmpty()
+            .firstOrNull { !it.block.isBumper && it.startUnix <= targetTime && targetTime < it.endUnix }
+            ?: schedules[ch.id]?.entries.orEmpty()
+                .firstOrNull { !it.block.isBumper && it.endUnix > targetTime && it.startUnix < targetTime + 1800 }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         userInteraction()
         if (channels.isEmpty()) return super.onKeyDown(keyCode, event)
@@ -104,7 +116,7 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> { index = GuideNav.next(index, channels.size); reveal = GuideNav.Reveal.DOWN }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (slotOffset > 0) {
+                if (slotOffset > -2) {
                     slotOffset -= 1
                     invalidate()
                 } else {
@@ -141,7 +153,8 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
                 30f * scale, Color.GRAY, accent)
             return
         }
-        text(canvas, "CHANNEL", 20f * scale, header * .66f, 22f * scale, Color.GRAY, accent)
+        text(canvas, if (slotOffset < 0) "CATCH-UP" else "CHANNEL", 20f * scale, header * .66f,
+            22f * scale, if (slotOffset < 0) GrootBrand.CYAN else Color.GRAY, accent)
         for (slot in 0..3) {
             text(canvas, time.format(Date((from + slot * 1800) * 1000)),
                 column + programWidth * slot / 4 + 20 * scale, header * .66f,

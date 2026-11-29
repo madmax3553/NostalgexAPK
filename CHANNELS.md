@@ -44,7 +44,7 @@ only name the channel's own defining genre.
 
 **`rewatched` means `viewCount >= 3`** in both implementations.
 
-**Config version:** 38 · **23 channels** across **6 bundles** · 4 channels whose `id` differs from their `number`.
+**Config version:** 39 · **13 channels** across **5 bundles** · 4 channels whose `id` differs from their `number`.
 
 ---
 
@@ -52,14 +52,13 @@ only name the channel's own defining genre.
 
 | Bundle | Bundle ID | Channels | Range | Description |
 |---|---|---|---|---|
-| RETRO CABLE | `nostalgex` | 5 | CH 1–5 | Rewatchables, VHS, DVD and late night, the way cable used to run |
-| MOVIES | `movies` | 7 | CH 6–12 | Comedy, action, sci-fi, crime, romance and the greats |
-| TV | `tv` | 5 | CH 13–17 | Sitcoms, drama, crime, docs and reality |
-| KIDS & FAMILY | `kids` | 2 | CH 18–19 | Cartoons and family movies |
-| HOLIDAZE | `tis-the-season` | 2 | CH 20–21 | Christmas movies and specials, every December |
-| FRIGHT NIGHT | `seasonal` | 2 | CH 22–23 | Horror and Halloween classics, every October |
+| MOVIES | `movies` | 4 | CH 1–4 | Retro cinema, action, sci-fi, comedy, family, crime and thrillers |
+| TV | `tv` | 4 | CH 5–8 | Sitcoms, sci-fi, crime, action, drama and westerns |
+| TOONS | `kids` | 1 | CH 9 | Cartoons, anime and animated films |
+| HOLIDAZE | `tis-the-season` | 2 | CH 10–11 | Christmas movies and specials, every December |
+| FRIGHT NIGHT | `seasonal` | 2 | CH 12–13 | Horror and Halloween classics, every October |
 
-Bundled channels: 23 of 23.
+Bundled channels: 13 of 13.
 
 ---
 
@@ -73,78 +72,61 @@ the year.
 
 | Locked to | Matches on | Notes |
 |---|---|---|
-| CH20 HOLIDAZE (id 130)<br>CH21 CHRISTMAS TV (id 413) | genres Holiday/Christmas, 19 title keywords, 49 editorial titles |  |
-| CH18 TOONS (id 18) | genres Anime, TMDB manifest claim (`manifestExclusive`) |  |
-| CH22 FRIGHT NIGHT (id 141) | 2 title keywords, 8 editorial titles |  |
+| CH10 HOLIDAZE (id 130)<br>CH11 CHRISTMAS TV (id 413) | genres Holiday/Christmas, 19 title keywords, 49 editorial titles |  |
+| CH9 TOONS (id 9) | genres Anime, TMDB manifest claim (`manifestExclusive`) |  |
+| CH12 FRIGHT NIGHT (id 141) | 2 title keywords, 8 editorial titles |  |
 
 ---
 
 ## Channels by bundle
 
-### RETRO CABLE · CH 1–5
+### MOVIES · CH 1–4
 
-_Rewatchables, VHS, DVD and late night, the way cable used to run_
-
-| CH | `id` | Name | Color | Type | Min items | Rules |
-|---|---|---|---|---|---|---|
-| 1 | `1` | REWATCHABLES | `#FFE500` | Any | 5 | rewatched (viewCount ≥ 3) |
-| 2 | `2` | VHS VAULT | `#E67E22` | Movies | 5 | 1980-1999 · _time: blocks R/NC-17 before 21:00_ |
-| 3 | `3` | DVD SHELF | `#C0392B` | Movies | 5 | 2000-2009 |
-| 4 | `4` | LATE NIGHT | `#6C1C8A` | Movies | 3 | incl Horror/Thriller, no Family/Kids/Children/Animation/Animated/Comedy, kw +10, kw needs genre Horror/Thriller, kw-gated genre Thriller, 1975-2009, rated R/NC-17/PG-13 · _time: blocks R/NC-17 before 21:00_ |
-| 5 | `5` | SATURDAY MATINEE | `#B9770E` | Movies | 5 | incl Western/War/War & Politics/Adventure/Drama/Action +6 more, no Family/Kids/Children/Animation/Animated, 1930-1979 |
-
-### MOVIES · CH 6–12
-
-_Comedy, action, sci-fi, crime, romance and the greats_
+_Retro cinema, action, sci-fi, comedy, family, crime and thrillers_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 6 | `6` | LOL | `#F1C40F` | Movies | 5 | incl Comedy, no Horror/War/History/Documentary/Family/Kids/Children, kw excl (3), Plex rating ≥ 6 |
-| 7 | `7` | ACTION | `#E74C3C` | Movies | 5 | incl Action/Adventure/War/War & Politics/Western, no Family/Kids/Children/Animation/Animated/Fantasy/Science Fiction/Comedy, kw +17, kw needs genre Action/Thriller/Adventure, 1980-…, ≥ 80 min |
-| 8 | `8` | SCI-FI & FANTASY | `#16A0C8` | Movies | 5 | incl Science Fiction/Fantasy, no Animation/Animated/Family/Kids/Children, kw +15, kw needs genre Science Fiction/Fantasy, 1980-… |
-| 9 | `9` | CRIME & THRILLERS | `#A93226` | Movies | 5 | incl Crime/Thriller/Mystery, no Horror/Documentary/Family/Kids/Children/Animation/Animated, kw +15, kw needs genre Crime/Thriller/Mystery, 1980-… |
-| 10 | `10` | DATE NIGHT | `#FF85A1` | Movies | 5 | incl Romance, no Horror/Thriller/Action/Animation/Animated/Family/Kids/Children, kw +7, kw needs genre Romance |
-| 11 | `11` | ALL TIME GREATS | `#FFD700` | Movies | 5 | editorial always-in (44), Plex rating ≥ 8, ≥ 60 min |
-| 12 | `12` | FRESH | `#F72585` | Any | 1 | incl Action/Adventure/Animation/Anime/Biography/Cartoon +23 more, added ≤ 30 d ago |
+| 1 | `1` | RETRO CINEMA | `#FF6B35` | Movies | 5 | no Animation/Animated/Anime, 1930-1999 · _time: blocks  _ |
+| 2 | `2` | ACTION & SCI-FI | `#E63946` | Movies | 5 | incl Action/Adventure/Sci-Fi/Science Fiction/Fantasy/War +1 more, no Animation/Animated/Anime |
+| 3 | `3` | COMEDY & FAMILY | `#FFB703` | Movies | 5 | incl Comedy/Romance/Family, no Animation/Animated/Anime/Horror |
+| 4 | `4` | CRIME & THRILLERS | `#457B9D` | Movies | 5 | incl Crime/Thriller/Mystery/Drama, no Animation/Animated/Anime/Horror, 2000-2099 |
 
-### TV · CH 13–17
+### TV · CH 5–8
 
-_Sitcoms, drama, crime, docs and reality_
+_Sitcoms, sci-fi, crime, action, drama and westerns_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 13 | `13` | SITCOMS | `#9B59B6` | Episodes | 10 | incl Comedy, no Animation/Anime/Kids/Children/Family, kw +7 |
-| 14 | `14` | DRAMA TV | `#5A3E8A` | Episodes | 10 | incl Drama, no Animation/Comedy/Documentary/Horror/Reality/Kids/Children/Family, kw +5, kw needs genre Drama |
-| 15 | `15` | CRIME TV | `#784212` | Episodes | 3 | incl Crime/Documentary/Docuseries, no Animation/Animated/Family/Kids/Children, kw +21, kw needs genre Crime/Documentary/Docuseries, kw-gated genre Documentary/Docuseries |
-| 16 | `16` | DOCS | `#2E86C1` | Any | 5 | incl Documentary/Docuseries/History/Biography, no Animation/Animated/Family/Kids/Children, kw +7, kw needs genre Documentary, kw excl (3) |
-| 17 | `17` | REALITY TV | `#FF4500` | Episodes | 5 | incl Reality/Reality-TV/Docuseries/Game Show/Game-Show/Competition |
+| 5 | `5` | SITCOMS | `#F4A261` | Episodes | 10 | incl Comedy, no Animation/Animated/Anime/Horror |
+| 6 | `6` | SCI-FI TV | `#00B4D8` | Episodes | 10 | incl Sci-Fi/Science Fiction/Sci-Fi & Fantasy/Fantasy, no Animation/Animated/Anime |
+| 7 | `7` | CRIME & ACTION TV | `#E76F51` | Episodes | 10 | incl Crime/Action/Action & Adventure/Mystery/Thriller, no Animation/Animated/Anime |
+| 8 | `8` | DRAMA & WESTERN TV | `#6C757D` | Episodes | 10 | incl Drama/Western/Documentary/History/Biography/War, no Animation/Animated/Anime |
 
-### KIDS & FAMILY · CH 18–19
+### TOONS · CH 9
 
-_Cartoons and family movies_
+_Cartoons, anime and animated films_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 18 | `18` | TOONS | `#00DD88` | Any | 5 | incl Animation/Animated/Cartoon/Anime/Kids/Children |
-| 19 | `19` | FAMILY HOUR | `#00C4FF` | Movies | 5 | needs ALL Family, rated G/PG/PG-13/unrated |
+| 9 | `9` | TOONS | `#00DD88` | Any | 5 | incl Animation/Animated/Cartoon/Anime/Kids/Children |
 
-### HOLIDAZE · CH 20–21
+### HOLIDAZE · CH 10–11
 
 _Christmas movies and specials, every December_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 20 | **`130`** ⚠︎ | HOLIDAZE | `#C41E3A` | Movies | 3 | incl Holiday/Christmas, title allowlist (19), editorial always-in (96), Plex rating ≥ 5 |
-| 21 | **`413`** ⚠︎ | CHRISTMAS TV | `#27AE60` | Episodes | 3 | no rules (everything qualifies) |
+| 10 | **`130`** ⚠︎ | HOLIDAZE | `#C41E3A` | Movies | 3 | incl Holiday/Christmas, title allowlist (19), editorial always-in (96), Plex rating ≥ 5 |
+| 11 | **`413`** ⚠︎ | CHRISTMAS TV | `#27AE60` | Episodes | 3 | no rules (everything qualifies) |
 
-### FRIGHT NIGHT · CH 22–23
+### FRIGHT NIGHT · CH 12–13
 
 _Horror and Halloween classics, every October_
 
 | CH | `id` | Name | Color | Type | Min items | Rules |
 |---|---|---|---|---|---|---|
-| 22 | **`141`** ⚠︎ | FRIGHT NIGHT | `#8B0000` | Any | 3 | incl Horror |
-| 23 | **`131`** ⚠︎ | SCREAM KIDS | `#FF8C00` | Movies | 3 | no Horror, title allowlist (37), editorial always-in (43), rated G/PG/TV-Y/TV-Y7/TV-G/TV-PG |
+| 12 | **`141`** ⚠︎ | FRIGHT NIGHT | `#8B0000` | Any | 3 | incl Horror |
+| 13 | **`131`** ⚠︎ | SCREAM KIDS | `#FF8C00` | Movies | 3 | no Horror, title allowlist (37), editorial always-in (43), rated G/PG/TV-Y/TV-Y7/TV-G/TV-PG |
 
 ---
 
@@ -154,11 +136,11 @@ _Horror and Halloween classics, every October_
 
 | `id` | Airs as | Name |
 |---|---|---|
-| `130` | CH20 | HOLIDAZE |
-| `413` | CH21 | CHRISTMAS TV |
-| `141` | CH22 | FRIGHT NIGHT |
-| `131` | CH23 | SCREAM KIDS |
+| `130` | CH10 | HOLIDAZE |
+| `413` | CH11 | CHRISTMAS TV |
+| `141` | CH12 | FRIGHT NIGHT |
+| `131` | CH13 | SCREAM KIDS |
 
 ---
 
-_Generated from `channels.json` v38 by `scripts/render-channels-doc.mjs`. Do not edit by hand._
+_Generated from `channels.json` v39 by `scripts/render-channels-doc.mjs`. Do not edit by hand._

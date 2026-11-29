@@ -38,7 +38,9 @@ class CompanionSettings(context: Context) {
     val channels: List<SharedChannel>, val generation: Int = 0)
 @Serializable data class StoredBlock(val itemId: String, val startUnix: Long, val endUnix: Long,
     val isBumper: Boolean, val mediaOffsetSeconds: Long, val isMidBreak: Boolean,
-    val movieIdentity: String? = null)
+    val movieIdentity: String? = null,
+    val promo: PromoCard? = null,
+    val commercials: List<AssignedCommercial> = emptyList())
 @Serializable data class SharedDay(val blocks: List<StoredBlock>, val generation: Int = 0,
     /** The library revision the publisher had seen. The service refuses a new day from an older one. */
     val libraryRevision: Int? = null)
@@ -125,11 +127,13 @@ class SharedStation(val base: String, stationId: String) {
         for ((index, stored) in saved.blocks.withIndex()) {
             val item = items[stored.itemId]
             val block = if (item != null) {
-                Block(item, stored.startUnix, stored.endUnix, stored.isBumper, stored.mediaOffsetSeconds, stored.isMidBreak)
+                Block(item, stored.startUnix, stored.endUnix, stored.isBumper, stored.mediaOffsetSeconds, stored.isMidBreak,
+                    stored.promo, stored.commercials)
             } else {
                 val standIn = saved.blocks.drop(index + 1).firstOrNull { !it.isBumper && it.itemId in items }
                     ?: present.lastOrNull { it.startUnix < stored.startUnix } ?: present.first()
-                Block(items.getValue(standIn.itemId), stored.startUnix, stored.endUnix, isBumper = true)
+                Block(items.getValue(standIn.itemId), stored.startUnix, stored.endUnix, isBumper = true,
+                    promo = stored.promo, commercials = stored.commercials)
             }
             val previous = result.lastOrNull()
             if (previous != null && previous.isBumper && !previous.isMidBreak && block.isBumper && !block.isMidBreak) {
@@ -154,7 +158,8 @@ class SharedStation(val base: String, stationId: String) {
                     it.item.librarySource != io.github.madmax3553.staticgroot.channels.LibrarySource.MUSIC_VIDEO)
                     it.item.tmdbID?.let { id -> "tmdb:$id" } ?:
                     "${io.github.madmax3553.staticgroot.channels.stripTrailingYearSuffix(it.item.title.lowercase())}:${it.item.year ?: ""}"
-                    else null)
+                    else null,
+                it.promo, it.commercials)
         }
 
     fun selection(): Int? = json.decodeFromString(Selection.serializer(),

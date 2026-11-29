@@ -16,10 +16,28 @@ import java.time.ZonedDateTime
  * install the seam rules see no history.
  */
 
+/** Server-authored promotional card rendered during a Bumper break. */
+@kotlinx.serialization.Serializable
+data class PromoCard(
+    val badge: String = "",
+    val kicker: String = "",
+    val headline: String = "",
+    val subhead: String = "",
+)
+
+/** Commercial clip assigned server-side so every TV in the house plays the same break. */
+@kotlinx.serialization.Serializable
+data class AssignedCommercial(
+    val itemId: String,
+    val durationSeconds: Int,
+)
+
 /** One program block on a channel's day. */
 data class Block(val item: MediaItem, val startUnix: Long, val endUnix: Long,
     val isBumper: Boolean = false, val mediaOffsetSeconds: Long = 0,
-    val isMidBreak: Boolean = false) {
+    val isMidBreak: Boolean = false,
+    val promo: PromoCard? = null,
+    val commercials: List<AssignedCommercial> = emptyList()) {
     val durationSeconds: Long get() = endUnix - startUnix
 }
 
@@ -347,11 +365,11 @@ class ChannelScheduler(
     }
 
     /**
-     * The guide window the Swift app builds: a 24-hour horizon from the current half-hour.
+     * The guide window: 1-hour lookback for Catch-Up plus 24-hour forward horizon.
      */
     fun schedule(channelId: Int, pool: List<MediaItem>, isPremiere: Boolean, nowUnix: Long): ChannelSchedule? {
-        val windowStart = (nowUnix / 1800) * 1800
-        val windowEnd = windowStart + 86400
+        val windowStart = (nowUnix / 1800) * 1800 - 3600
+        val windowEnd = windowStart + 86400 + 3600
         val blocks = blocksInRange(channelId, pool, isPremiere, windowStart, windowEnd)
         if (blocks.isEmpty()) return null
 
