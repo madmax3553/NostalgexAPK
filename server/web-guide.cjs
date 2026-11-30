@@ -59,6 +59,7 @@ function programEntries(blocks, catalog, tz) {
       seTag: item.seTag || null,
       summary: (item.summary || '').replace(/\s+/g, ' ').trim(),
       multiPartGroup: item.multiPartGroup || null,
+      isShort: Boolean(b.isShort || item.isShort),
     });
   }
   return out;
@@ -417,6 +418,7 @@ function renderProgramRow(e, ch, now, dayLabel) {
   const isStrip = stripKeySet.has(ch.id + '|' + e.title.toLowerCase()) && e.daypart === 'prime';
   const badges = [];
   if (isLive) badges.push('<span class="badge b-live">ON NOW</span>');
+  if (e.isShort) badges.push('<span class="badge b-strip">SHORT</span>');
   if (e.multiPartGroup) badges.push('<span class="badge b-mp">MULTI-PART</span>');
   if (isStrip) badges.push('<span class="badge b-strip">DAILY STRIP</span>');
   badges.push('<span class="badge b-dp">' + esc(e.daypart) + '</span>');

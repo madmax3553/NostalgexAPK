@@ -171,12 +171,29 @@ async function fetchJellyfinLibrary({ url, apiKey, userName }) {
         Fields: 'Overview,Genres,ProductionYear,OfficialRating', Limit: 1000,
       });
       for (const clip of s.Items || []) {
+        const sec = Math.round((clip.RunTimeTicks || 0) / 10_000_000);
+        const rawName = clip.Name || 'Short';
+        const cleanTitle = rawName
+          .replace(/\s*\[[A-Za-z0-9_-]{6,}\]\s*$/g, '')
+          .replace(/^(?:Movie Trailer|SciFiShort|ActionCrime|ToonsShort|ComedyShort|DramaShort|Short Film)\s*[-:]\s*/i, '')
+          .trim() || rawName;
+        // Trailers and clips <= 3.5 min go into the commercial/bumper clip pool so they play inside breaks!
+        if (/trailer/i.test(rawName) || (sec >= 15 && sec <= 210)) {
+          if (sec >= 15 && sec <= 240) commercials.push({ id: clip.Id, title: cleanTitle, durationSeconds: sec, isTrailer: true });
+          continue;
+        }
         const dur = Math.floor((clip.RunTimeTicks || 0) / 600_000_000);
-        if (dur >= 1 && dur <= 15) {
+        if (dur >= 4 && dur <= 15) {
+          const tag = /^SciFiShort/i.test(rawName) || /sci[- ]?fi|dust/i.test(rawName) ? 'scifi'
+            : /^ActionCrime/i.test(rawName) ? 'action'
+            : /^ToonsShort/i.test(rawName) ? 'toons'
+            : /^ComedyShort/i.test(rawName) ? 'comedy'
+            : 'general';
           shorts.push({
-            id: clip.Id, title: clip.Name || 'Short', type: 'movie', genres: clip.Genres || ['Short'],
+            id: clip.Id, title: cleanTitle, type: 'movie',
+            genres: clip.Genres?.length ? clip.Genres : ['Short'],
             year: clip.ProductionYear || null, contentRating: clip.OfficialRating || null,
-            duration: dur, summary: clip.Overview || '', isShort: true,
+            duration: dur, summary: clip.Overview || '', isShort: true, tag,
           });
         }
       }
@@ -685,6 +702,7 @@ function buildBroadcastWeek({
       let lastMovieId = null;
       let lastMovieEnd = 0;
       let lastSeriesKey = null;
+      const usedShortsToday = new Set();
       let seriesRoundRobin = (dIdx * 3 + ch.id) % Math.max(1, orderedSeriesKeys.length);
       let promoIndex = (dIdx * 7 + ch.id) % Math.max(1, promoPool.length);
 
@@ -724,30 +742,42 @@ function buildBroadcastWeek({
       function addBreak(nextItem, fromUnix, toUnix) {
         if (toUnix <= fromUnix) return fromUnix;
         let cur = fromUnix;
-        // Fill long gaps (> 3 min) before the next :00/:30 boundary with skippable Shorts when available.
-        if (shorts.length > 0 && toUnix - cur > MAX_BREAK_SECONDS + 60) {
-          let guard = 0;
-          while (toUnix - cur > MAX_BREAK_SECONDS + 60 && guard++ < 3) {
-            const availMin = Math.floor((toUnix - cur - MIN_BREAK_SECONDS) / 60);
-            const candidates = shorts.filter((s) => s.duration <= availMin);
+        // Fill long gaps (> 5 min) before the next :00/:30 boundary with up to 2 unique, channel-appropriate Shorts.
+        if (shorts.length > 0 && toUnix - cur > 300) {
+          const allowedTags = new Set(['general']);
+          if (ch.id === 2 || ch.id === 6) allowedTags.add('scifi');
+          if (ch.id === 2 || ch.id === 4 || ch.id === 7 || ch.id === 8) allowedTags.add('action');
+          if (ch.id === 3 || ch.id === 5) allowedTags.add('comedy');
+          if (ch.id === 9) allowedTags.add('toons');
+          let added = 0;
+          while (added < 2 && toUnix - cur > 300) {
+            const sep = added > 0 ? 60 : 0;
+            const availMin = Math.floor((toUnix - cur - sep - MIN_BREAK_SECONDS) / 60);
+            const candidates = shorts.filter((s) =>
+              s.duration <= availMin &&
+              !usedShortsToday.has(s.id) &&
+              allowedTags.has(s.tag || 'general')
+            );
             if (!candidates.length) break;
-            const picked = candidates[seededHash(`${ch.id}|${cur}|short`) % candidates.length];
+            candidates.sort((a, b) => b.duration - a.duration || seededHash(`${ch.id}|${cur}|${a.id}`) - seededHash(`${ch.id}|${cur}|${b.id}`));
+            const picked = candidates[0];
+            usedShortsToday.add(picked.id);
+            if (sep > 0) {
+              blocks.push({
+                itemId: nextItem.id, startUnix: cur, endUnix: cur + sep,
+                isBumper: true, mediaOffsetSeconds: 0, isMidBreak: false,
+                movieIdentity: movieIdentity(nextItem),
+                commercials: pickCommercials(commercials, sep, `${ch.id}|${cur}|sbrk`),
+              });
+              cur += sep;
+            }
             const sDur = picked.duration * 60;
             blocks.push({
               itemId: picked.id, startUnix: cur, endUnix: cur + sDur,
               isBumper: false, mediaOffsetSeconds: 0, isMidBreak: false, isShort: true, movieIdentity: null,
             });
             cur += sDur;
-            if (toUnix - cur >= 60) {
-              const pad = Math.min(60, toUnix - cur);
-              blocks.push({
-                itemId: nextItem.id, startUnix: cur, endUnix: cur + pad,
-                isBumper: true, mediaOffsetSeconds: 0, isMidBreak: false,
-                movieIdentity: movieIdentity(nextItem),
-                commercials: pickCommercials(commercials, pad, `${ch.id}|${cur}|sbrk`),
-              });
-              cur += pad;
-            }
+            added++;
           }
         }
         if (toUnix <= cur) return cur;
