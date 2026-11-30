@@ -351,10 +351,11 @@ function createServer({ directory, token } = {}) {
         const cursors = store.read(path.join(store.stationPath(station), 'cursors.json')) || {};
         const lifecycle = store.lifecycle(station);
         const week = buildBroadcastWeek({
-          items: lib.items, commercials: lib.commercials, weekStartDate, timeZone: tz, lifecycle, cursors,
+          items: lib.items, commercials: lib.commercials, shorts: lib.shorts || [], weekStartDate, timeZone: tz, lifecycle, cursors,
         });
+        const allItems = [...lib.items, ...(lib.shorts || [])];
         const result = store.publishServerWeek(station, {
-          week, items: lib.items, commercials: lib.commercials, timeZone: tz,
+          week, items: allItems, commercials: lib.commercials, timeZone: tz,
           replaceSetup: Boolean(body?.replaceSetup),
         });
         return reply(200, result);
@@ -454,9 +455,9 @@ if (require.main === module) {
         const cursors = store.read(path.join(store.stationPath(lib.stationId), 'cursors.json')) || {};
         const lifecycle = store.lifecycle(lib.stationId);
         const week = buildBroadcastWeek({
-          items: lib.items, commercials: lib.commercials, weekStartDate: targetMonday, timeZone: tz, lifecycle, cursors,
+          items: lib.items, commercials: lib.commercials, shorts: lib.shorts || [], weekStartDate: targetMonday, timeZone: tz, lifecycle, cursors,
         });
-        store.publishServerWeek(lib.stationId, { week, items: lib.items, commercials: lib.commercials, timeZone: tz, replaceSetup: false });
+        store.publishServerWeek(lib.stationId, { week, items: [...lib.items, ...(lib.shorts || [])], commercials: lib.commercials, timeZone: tz, replaceSetup: false });
         console.log(`StaticGroot Thursday auto-build published Broadcast Week ${targetMonday}`);
       } catch (err) {
         console.error('Thursday auto-build failed:', err.message);

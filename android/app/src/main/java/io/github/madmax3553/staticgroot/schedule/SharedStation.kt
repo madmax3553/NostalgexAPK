@@ -39,6 +39,7 @@ class CompanionSettings(context: Context) {
 @Serializable data class StoredBlock(val itemId: String, val startUnix: Long, val endUnix: Long,
     val isBumper: Boolean, val mediaOffsetSeconds: Long, val isMidBreak: Boolean,
     val movieIdentity: String? = null,
+    val isShort: Boolean = false,
     val promo: PromoCard? = null,
     val commercials: List<AssignedCommercial> = emptyList())
 @Serializable data class SharedDay(val blocks: List<StoredBlock>, val generation: Int = 0,
@@ -128,7 +129,7 @@ class SharedStation(val base: String, stationId: String) {
             val item = items[stored.itemId]
             val block = if (item != null) {
                 Block(item, stored.startUnix, stored.endUnix, stored.isBumper, stored.mediaOffsetSeconds, stored.isMidBreak,
-                    stored.promo, stored.commercials)
+                    stored.isShort, stored.promo, stored.commercials)
             } else {
                 val standIn = saved.blocks.drop(index + 1).firstOrNull { !it.isBumper && it.itemId in items }
                     ?: present.lastOrNull { it.startUnix < stored.startUnix } ?: present.first()
@@ -159,7 +160,7 @@ class SharedStation(val base: String, stationId: String) {
                     it.item.tmdbID?.let { id -> "tmdb:$id" } ?:
                     "${io.github.madmax3553.staticgroot.channels.stripTrailingYearSuffix(it.item.title.lowercase())}:${it.item.year ?: ""}"
                     else null,
-                it.promo, it.commercials)
+                it.isShort, it.promo, it.commercials)
         }
 
     fun selection(): Int? = json.decodeFromString(Selection.serializer(),

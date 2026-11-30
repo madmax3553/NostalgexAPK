@@ -36,6 +36,7 @@ data class AssignedCommercial(
 data class Block(val item: MediaItem, val startUnix: Long, val endUnix: Long,
     val isBumper: Boolean = false, val mediaOffsetSeconds: Long = 0,
     val isMidBreak: Boolean = false,
+    val isShort: Boolean = false,
     val promo: PromoCard? = null,
     val commercials: List<AssignedCommercial> = emptyList()) {
     val durationSeconds: Long get() = endUnix - startUnix

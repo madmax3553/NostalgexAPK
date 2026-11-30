@@ -149,6 +149,7 @@ async function fetchJellyfinLibrary({ url, apiKey, userName }) {
   const series = [];
   const episodes = [];
   const commercials = [];
+  const shorts = [];
 
   for (const v of views) {
     const ct = (v.CollectionType || '').toLowerCase();
@@ -160,6 +161,24 @@ async function fetchJellyfinLibrary({ url, apiKey, userName }) {
       for (const clip of c.Items || []) {
         const sec = Math.round((clip.RunTimeTicks || 0) / 10_000_000);
         if (sec >= 5 && sec <= 180) commercials.push({ id: clip.Id, title: clip.Name || '', durationSeconds: sec });
+      }
+      continue;
+    }
+    if (/shorts?/i.test(v.Name || '')) {
+      const s = await jf('/Items', {
+        userId: user.Id, ParentId: v.Id, Recursive: 'true',
+        IncludeItemTypes: 'Movie,Video,Episode',
+        Fields: 'Overview,Genres,ProductionYear,OfficialRating', Limit: 1000,
+      });
+      for (const clip of s.Items || []) {
+        const dur = Math.floor((clip.RunTimeTicks || 0) / 600_000_000);
+        if (dur >= 1 && dur <= 15) {
+          shorts.push({
+            id: clip.Id, title: clip.Name || 'Short', type: 'movie', genres: clip.Genres || ['Short'],
+            year: clip.ProductionYear || null, contentRating: clip.OfficialRating || null,
+            duration: dur, summary: clip.Overview || '', isShort: true,
+          });
+        }
       }
       continue;
     }
@@ -248,7 +267,7 @@ async function fetchJellyfinLibrary({ url, apiKey, userName }) {
     });
   }
 
-  return { stationId, serverName: info.ServerName || 'Jellyfin', items, commercials };
+  return { stationId, serverName: info.ServerName || 'Jellyfin', items, commercials, shorts };
 }
 
 function providerId(map, key) {
@@ -380,17 +399,15 @@ function contentIdentity(item) {
   return `movie:${movieIdentity(item)}`;
 }
 
-function nextStartAligned(endUnix, dayStart, nextType, channelId) {
-  const offset = ((channelId % 6) + 6) % 6 * FINE_GRID;
-  const origin = dayStart + offset - 3600;
-  const elapsed = endUnix - origin + MIN_BREAK_SECONDS;
-  const ceil = (v, g) => Math.ceil(v / g) * g;
-  const preferred = nextType === 'movie' ? 900 : 1800;
-  for (const grid of [preferred, FINE_GRID]) {
-    const start = origin + ceil(elapsed, grid);
-    if (start - endUnix <= MAX_BREAK_SECONDS) return start;
-  }
-  return endUnix + Math.min(MAX_BREAK_SECONDS, Math.max(MIN_BREAK_SECONDS, 60));
+/**
+ * Clean cable clock alignment (zero per-channel offset):
+ * - TV programs start cleanly on :00 or :30 (1800s grid).
+ * - Movies start cleanly on :00, :15, :30 or :45 (900s grid).
+ */
+function nextStartAligned(endUnix, dayStart, nextType) {
+  const grid = nextType === 'movie' ? 900 : 1800;
+  const elapsed = endUnix - dayStart + MIN_BREAK_SECONDS;
+  return dayStart + Math.ceil(elapsed / grid) * grid;
 }
 
 function blockRuntimeWithMid(item) {
@@ -474,6 +491,7 @@ function assignHomeChannels(tvChannels, poolsByChannel) {
 function buildBroadcastWeek({
   items,
   commercials = [],
+  shorts = [],
   weekStartDate,
   timeZone = 'America/Edmonton',
   lifecycle = null,
@@ -705,19 +723,47 @@ function buildBroadcastWeek({
 
       function addBreak(nextItem, fromUnix, toUnix) {
         if (toUnix <= fromUnix) return fromUnix;
-        const dur = toUnix - fromUnix;
+        let cur = fromUnix;
+        // Fill long gaps (> 3 min) before the next :00/:30 boundary with skippable Shorts when available.
+        if (shorts.length > 0 && toUnix - cur > MAX_BREAK_SECONDS + 60) {
+          let guard = 0;
+          while (toUnix - cur > MAX_BREAK_SECONDS + 60 && guard++ < 3) {
+            const availMin = Math.floor((toUnix - cur - MIN_BREAK_SECONDS) / 60);
+            const candidates = shorts.filter((s) => s.duration <= availMin);
+            if (!candidates.length) break;
+            const picked = candidates[seededHash(`${ch.id}|${cur}|short`) % candidates.length];
+            const sDur = picked.duration * 60;
+            blocks.push({
+              itemId: picked.id, startUnix: cur, endUnix: cur + sDur,
+              isBumper: false, mediaOffsetSeconds: 0, isMidBreak: false, isShort: true, movieIdentity: null,
+            });
+            cur += sDur;
+            if (toUnix - cur >= 60) {
+              const pad = Math.min(60, toUnix - cur);
+              blocks.push({
+                itemId: nextItem.id, startUnix: cur, endUnix: cur + pad,
+                isBumper: true, mediaOffsetSeconds: 0, isMidBreak: false,
+                movieIdentity: movieIdentity(nextItem),
+                commercials: pickCommercials(commercials, pad, `${ch.id}|${cur}|sbrk`),
+              });
+              cur += pad;
+            }
+          }
+        }
+        if (toUnix <= cur) return cur;
+        const dur = toUnix - cur;
         if (dur > stats.maxBreakSeconds && toUnix < dayEnd) stats.maxBreakSeconds = dur;
         const promo = promoPool.length > 0 ? promoPool[promoIndex++ % promoPool.length] : null;
         blocks.push({
           itemId: nextItem.id,
-          startUnix: fromUnix,
+          startUnix: cur,
           endUnix: toUnix,
           isBumper: true,
           mediaOffsetSeconds: 0,
           isMidBreak: false,
           movieIdentity: movieIdentity(nextItem),
           promo,
-          commercials: pickCommercials(commercials, dur, `${ch.id}|${fromUnix}|brk`),
+          commercials: pickCommercials(commercials, dur, `${ch.id}|${cur}|brk`),
         });
         return toUnix;
       }
@@ -783,8 +829,8 @@ function buildBroadcastWeek({
       }
 
       while (cursor < dayEnd) {
-        const plannedMovieStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'movie', ch.id) : cursor;
-        const plannedTvStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'episode', ch.id) : cursor;
+        const plannedMovieStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'movie') : cursor;
+        const plannedTvStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'episode') : cursor;
         const dp = daypartOf(isTvChannel ? plannedTvStart : plannedMovieStart, timeZone);
         if (!isTvChannel || (movies.length > 0 && orderedSeriesKeys.length === 0)) {
           const movie = pickMovie(plannedMovieStart, dp);
@@ -811,28 +857,42 @@ function buildBroadcastWeek({
             continue;
           }
           const { seriesKey, unit, unitCount } = pick;
-          // Tight-packing: for short sitcoms (<= 25 min), pack up to 3 episodes in ~1 hour block!
+          // Clock-friendly HBO/cable packing:
+          // - Short sitcoms (<= 25 min): pack 3 if they fit in a 60-min slot, else 2 with a 2-min break.
+          // - Hour-long dramas (36..52 min): pack 2 into a 90-min block (:00 -> :30 -> :00) with a 2-min break!
           const toAir = [...unit];
           let unitsConsumed = 1;
+          const interEpBreak = unit[0].duration <= 25 ? 60 : 120;
           if (unit.length === 1 && unit[0].duration <= 25) {
             let running = blockRuntimeWithMid(unit[0]);
             for (let extra = 1; extra <= 2; extra++) {
               const nextIdx = (getCursor(seriesKey, dp) + extra) % unitCount;
               const nextUnit = seriesUnits.get(seriesKey)[nextIdx];
               if (!nextUnit || nextUnit.length > 1 || nextUnit[0].duration > 25) break;
-              const addDur = 60 + blockRuntimeWithMid(nextUnit[0]);
-              if (running + addDur > 4100) break; // keep within ~68 min
+              const addDur = interEpBreak + blockRuntimeWithMid(nextUnit[0]);
+              if (running + addDur > 3570) break; // keep 3-ep sitcom block cleanly inside 60 min!
               if (plannedTvStart + running + addDur > dayEnd) break;
-              if (overlapsStation(`series:${seriesKey}`, plannedTvStart, plannedTvStart + running + addDur)) break;
+              if (overlapsStation(`series:${seriesKey}`, plannedTvStart, plannedTvStart + running + addDur, ch.id)) break;
               toAir.push(nextUnit[0]);
               running += addDur;
               unitsConsumed++;
             }
             if (toAir.length === 3) stats.shortSitcomHours++;
+          } else if (unit.length === 1 && unit[0].duration >= 36 && unit[0].duration <= 52) {
+            const nextIdx = (getCursor(seriesKey, dp) + 1) % unitCount;
+            const nextUnit = seriesUnits.get(seriesKey)[nextIdx];
+            if (nextUnit && nextUnit.length === 1 && nextUnit[0].duration >= 36 && nextUnit[0].duration <= 52) {
+              const running = blockRuntimeWithMid(unit[0]) + interEpBreak + blockRuntimeWithMid(nextUnit[0]);
+              if (running <= 5370 && plannedTvStart + running <= dayEnd &&
+                  !overlapsStation(`series:${seriesKey}`, plannedTvStart, plannedTvStart + running, ch.id)) {
+                toAir.push(nextUnit[0]);
+                unitsConsumed = 2;
+              }
+            }
           }
 
           if (blocks.length > 0) {
-            const needed = toAir.reduce((a, ep, i) => a + blockRuntimeWithMid(ep) + (i > 0 ? 60 : 0), 0);
+            const needed = toAir.reduce((a, ep, i) => a + blockRuntimeWithMid(ep) + (i > 0 ? interEpBreak : 0), 0);
             if (plannedTvStart + needed > dayEnd) break;
             cursor = addBreak(toAir[0], cursor, plannedTvStart);
           }
@@ -840,7 +900,7 @@ function buildBroadcastWeek({
           if (unit.length > 1) stats.multiPartGroupsScheduled++;
           for (let eIdx = 0; eIdx < toAir.length; eIdx++) {
             const ep = toAir[eIdx];
-            if (eIdx > 0) cursor = addBreak(ep, cursor, cursor + 60);
+            if (eIdx > 0) cursor = addBreak(ep, cursor, cursor + interEpBreak);
             if (overlapsStation(contentIdentity(ep), cursor, cursor + blockRuntimeWithMid(ep), ch.id)) {
               stats.simultaneousConflicts++;
             }

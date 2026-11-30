@@ -114,6 +114,16 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
         channel?.let { tune(it, force = true) }
     }
 
+    /** Skips a scheduled Short filler block and starts the next full program from 0:00. */
+    fun skipShort() {
+        val target = channel ?: return
+        val current = entry ?: return
+        if (!current.block.isShort) return
+        val schedule = AppSession.scheduleFor(target, current.endUnix)
+        val next = schedule?.entries?.firstOrNull { !it.block.isBumper && !it.block.isShort && it.startUnix >= current.endUnix }
+        if (next != null) playCatchUp(target, next.item) else advance()
+    }
+
     /** Catch-Up / Binge Mode: plays [item] from 0:00 outside linear time and auto-advances episodes. */
     fun playCatchUp(target: ChannelRuntime, item: io.github.madmax3553.staticgroot.channels.MediaItem) {
         if (!active || released) return

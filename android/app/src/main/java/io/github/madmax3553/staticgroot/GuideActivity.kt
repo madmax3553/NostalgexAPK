@@ -549,7 +549,13 @@ class GuideActivity : Activity() {
 
         addControlPill("30S »") { playback.seekBy(REMOTE_SEEK_MS) }
 
-        if (item != null && playback.entry?.block?.isBumper != true) {
+        if (playback.entry?.block?.isShort == true) {
+            addControlPill("⏭ SKIP SHORT") {
+                playback.skipShort()
+                refreshStatusBadge()
+                dialog.dismiss()
+            }
+        } else if (item != null && playback.entry?.block?.isBumper != true) {
             addControlPill("⏮ START OVER") {
                 ch?.let { playback.playCatchUp(it, item) }
                 refreshStatusBadge()
