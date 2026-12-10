@@ -240,6 +240,10 @@ object LibraryMaintenance {
         val built = pipeline(s).buildChannels(items, shared, AppSession.stationZone)
         val lookup = items.associateBy { it.id }
         val generation = shared.generationNow
+        if (built.setupVersion != s.meta.setupVersion) {
+            synchronized(s.published) { s.published.clear() }
+            s.noProgram.clear()
+        }
         val snapshot = synchronized(s.published) { HashMap(s.published) }
         for ((key, stored) in snapshot) {
             val channelId = key.substringBefore('|').toIntOrNull() ?: continue

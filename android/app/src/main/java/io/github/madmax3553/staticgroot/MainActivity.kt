@@ -590,13 +590,18 @@ class MainActivity : Activity() {
                 val tasks = runtimeChannels.map { ch ->
                     val key = "${ch.id}|$dayKey"
                     ch to fetchPool.submit<Pair<List<io.github.madmax3553.staticgroot.schedule.Block>?, Boolean>> {
-                        val cachedStored = synchronized(updatedPublished) {
-                            if (cacheValid) updatedPublished[key] else null
-                        }
-                        if (cachedStored != null) {
-                            shared.resolve(io.github.madmax3553.staticgroot.schedule.SharedDay(cachedStored, setup.generation), lookup) to false
+                        val fresh = runCatching { shared.existing(ch, dayKey, lookup) }.getOrNull()
+                        if (!fresh.isNullOrEmpty()) {
+                            fresh to true
                         } else {
-                            shared.existing(ch, dayKey, lookup) to true
+                            val cachedStored = synchronized(updatedPublished) {
+                                if (cacheValid) updatedPublished[key] else null
+                            }
+                            if (cachedStored != null) {
+                                shared.resolve(io.github.madmax3553.staticgroot.schedule.SharedDay(cachedStored, setup.generation), lookup) to false
+                            } else {
+                                null to true
+                            }
                         }
                     }
                 }
