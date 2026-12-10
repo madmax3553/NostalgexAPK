@@ -523,34 +523,38 @@ class GuideActivity : Activity() {
             bottomMargin = dp(16)
         })
 
-        // Horizontal Pill Controls Row
-        val controlsRow = LinearLayout(this).apply {
+        // Two-Row All-in-View Pill Controls (no horizontal scrolling; D-pad Up/Down switches rows)
+        val playbackRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val optionsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        fun addControlPill(initialText: String, onClick: (TextView) -> Unit): TextView {
+        fun addControlPill(row: LinearLayout, initialText: String, onClick: (TextView) -> Unit): TextView {
             val pill = makePillButton(initialText) { view ->
                 bumpAutoHide()
                 onClick(view)
             }
-            val params = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) }
-            controlsRow.addView(pill, params)
+            val params = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) }
+            row.addView(pill, params)
             return pill
         }
 
-        val playPauseBtn = addControlPill(if (playback.paused) "▶ PLAY" else "❚❚ PAUSE") { btn ->
+        val playPauseBtn = addControlPill(playbackRow, if (playback.paused) "▶ PLAY" else "❚❚ PAUSE") { btn ->
             playback.togglePause()
             btn.text = if (playback.paused) "▶ PLAY" else "❚❚ PAUSE"
             refreshStatusBadge()
         }
 
-        addControlPill("« 30S") { playback.seekBy(-REMOTE_SEEK_MS) }
+        addControlPill(playbackRow, "« 30S") { playback.seekBy(-REMOTE_SEEK_MS) }
 
-        addControlPill("30S »") { playback.seekBy(REMOTE_SEEK_MS) }
+        addControlPill(playbackRow, "30S »") { playback.seekBy(REMOTE_SEEK_MS) }
 
         if (playback.entry?.block?.isShort == true) {
-            addControlPill("⏭ SKIP SHORT") {
+            addControlPill(playbackRow, "⏭ SKIP SHORT") {
                 playback.skipShort()
                 refreshStatusBadge()
                 dialog.dismiss()
@@ -562,7 +566,7 @@ class GuideActivity : Activity() {
                 isEpisode -> "▶ BINGE SERIES"
                 else -> "⏮ START OVER"
             }
-            addControlPill(bingeLabel) {
+            addControlPill(playbackRow, bingeLabel) {
                 ch?.let { playback.playCatchUp(it, item) }
                 refreshStatusBadge()
                 dialog.dismiss()
@@ -570,7 +574,7 @@ class GuideActivity : Activity() {
             if (playback.catchUpMode && isEpisode) {
                 val nextEp = AppSession.nextEpisodeInSeries(item)
                 if (nextEp != null) {
-                    addControlPill("⏭ NEXT EP") {
+                    addControlPill(playbackRow, "⏭ NEXT EP") {
                         ch?.let { playback.playCatchUp(it, nextEp) }
                         refreshStatusBadge()
                         dialog.dismiss()
@@ -579,27 +583,27 @@ class GuideActivity : Activity() {
             }
         }
 
-        addControlPill("● SYNC LIVE") {
+        addControlPill(playbackRow, "● SYNC LIVE") {
             playback.returnToLive()
             returnToPlayingChannel()
             dialog.dismiss()
         }
 
-        addControlPill("CC: ${if (displaySettings.captionsEnabled) "ON" else "OFF"}") { btn ->
+        addControlPill(optionsRow, "CC: ${if (displaySettings.captionsEnabled) "ON" else "OFF"}") { btn ->
             val next = !displaySettings.captionsEnabled
             displaySettings.captionsEnabled = next
             playback.setCaptions(next)
             btn.text = "CC: ${if (next) "ON" else "OFF"}"
         }
 
-        addControlPill("CRT 4:3: ${if (displaySettings.retroMode) "ON" else "OFF"}") { btn ->
+        addControlPill(optionsRow, "CRT 4:3: ${if (displaySettings.retroMode) "ON" else "OFF"}") { btn ->
             val next = !displaySettings.retroMode
             displaySettings.retroMode = next
             applyRetroMode()
             btn.text = "CRT 4:3: ${if (next) "ON" else "OFF"}"
         }
 
-        addControlPill("QUALITY: ${displaySettings.streamQuality.label.uppercase()}") { btn ->
+        addControlPill(optionsRow, "QUALITY: ${displaySettings.streamQuality.label.uppercase()}") { btn ->
             dialog.dismiss()
             showStreamQuality {
                 btn.text = "QUALITY: ${displaySettings.streamQuality.label.uppercase()}"
@@ -607,31 +611,31 @@ class GuideActivity : Activity() {
         }
 
         if (playback.previousChannel != null) {
-            addControlPill("⇄ PREV CH") {
+            addControlPill(optionsRow, "⇄ PREV CH") {
                 returnToPreviousChannel()
                 dialog.dismiss()
             }
         }
 
-        addControlPill("⚙ SETTINGS") {
+        addControlPill(optionsRow, "⚙ SETTINGS") {
             val targetId = focused?.id ?: playback.channel?.id
             dialog.dismiss()
             showSettings(targetId)
         }
 
         if (fullscreen) {
-            addControlPill("▤ GUIDE") {
+            addControlPill(optionsRow, "▤ GUIDE") {
                 dialog.dismiss()
                 setFullscreen(false)
             }
         }
 
-        val controlsScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isFocusable = false
-            addView(controlsRow)
+        val controlsStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(playbackRow)
+            addView(optionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
-        card.addView(controlsScroll)
+        card.addView(controlsStack)
         outer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         dialog.setContentView(outer)
 
@@ -968,7 +972,7 @@ class GuideActivity : Activity() {
         gravity = Gravity.CENTER
         isFocusable = true
         isFocusableInTouchMode = true
-        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setPadding(dp(14), dp(9), dp(14), dp(9))
         fun applyFocusStyle(focused: Boolean) {
             setTextColor(if (focused) Color.rgb(255, 229, 0) else GrootBrand.CYAN)
             background = GradientDrawable().apply {
