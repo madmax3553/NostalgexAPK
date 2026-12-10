@@ -3,6 +3,29 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-10 (Hybrid hour-seeking scheduler, 5-minute break cap, Android Shorts loading)
+
+**Why.** After commit `cc99101` removed the break cap in `weekly-scheduler.cjs` to enforce `:00/:30` (TV) and `:00/:15/:30/:45` (movies), schedules still produced 10 to 30 minute station breaks and poor `:00` alignment: unconditional 60 s mid-breaks and `MIN_BREAK_SECONDS = 30` pushed exact 30 m, 60 m, and 119 to 120 m titles past clock boundaries; 43 to 52 m dramas never packed 2 into 90 m; 11 m cartoons stopped at 3 episodes; `usedShortsToday` exhausted matching Shorts in Overnight before Prime Time; TV channels phase-locked onto `:30`; movies ignored runtime fit; Android `LibraryPipeline.kt` did not fetch `Video` items from a `Shorts` library (causing `SharedStation.resolve` to turn missing Shorts back into merged station breaks); and `StationTiming.gridOffset` staggered client-built fallback days off `:00/:30`.
+
+**Shipped.** Nothing deployed yet. Changes are implemented and verified locally; container rebuild, `POST /build-week`, and TV APK install are pending.
+
+**Changed.**
+- `server/weekly-scheduler.cjs`: switched to a hybrid hour-seeking scheduler with a 300 s hard cap on bare between-program station breaks (`MAX_BREAK_SECONDS = 300`). Skips the 60 s mid-break when an item already ends within 90 s of a clock boundary, allows exact `:00/:30` landings without a 15 to 30 min jump, optimizes TV episode pack sizes (up to 5 for 11 to 15 m cartoons, 1 to 3 for sitcoms, 1 to 2 without internal mid-breaks for 36 to 45 m dramas), adds runtime clock-fit scoring to `pickMovie` and `pickTvUnit` while preserving balanced air counts across movies and series, scopes Short reuse by daypart with tag fallback and Short-aware boundary planning (`SHORT_BRIDGE_MAX_SECONDS = 1200`), and restricts Daily Strip selection to the top of its strip hour (`minute <= 15`, once per day).
+- `android/app/src/main/java/io/github/madmax3553/staticgroot/library/LibraryPipeline.kt`: loads `Movie,Video,Episode` items from Jellyfin `Shorts` libraries (matching the server's trailer/short split and title cleanup) with `Short`-only genre tagging so `SharedStation.resolve` displays and plays scheduled Shorts without leaking them into regular movie channel pools.
+- `android/app/src/main/java/io/github/madmax3553/staticgroot/schedule/StationTiming.kt`: removed per-channel `gridOffset` stagger (`0L`) and aligned `MAX_BREAK_SECONDS` to 300 s so client-built fallback days stay aligned with `:00/:30`.
+
+**Measured.** Against a 9-channel synthetic library spanning 11 to 62 m TV episodes and 86 to 155 m movies across a 7-day Broadcast Week (63 channel-days):
+- Before (`db9a641`): bare breaks averaged 7 to 14 min with max 30 min on TV and 15 min on movies; movies started on `:00` 22 to 39% of the time; Sci-Fi and Drama TV dropped to 45 to 60% `:00` due to `:30` phase-lock.
+- After (with Shorts): 0 of 1,700 between-program breaks exceeded 300 s (average 67 to 165 s); movie `:00` block starts rose to 70 to 82% (`:00/:30` 79 to 90%); TV `:00/:30` block starts reached 68 to 100% with balanced series rotation, 0 simultaneous cross-channel duplicates, 0 split multi-part stories, and 63/63 days passing `StationStore.day()` validation.
+- After (without Shorts): 0 of 1,603 between-program breaks exceeded 300 s (average 74 to 175 s); movie `:00` block starts reached 54 to 63%; 63/63 days passed `StationStore.day()` validation.
+- `./android/gradlew -p android -Dorg.gradle.java.home=/usr/lib/jvm/java-17-openjdk :app:assembleDebug` succeeded; `npm run check` passed.
+
+**Half-done.**
+- Shared schedule service container has not been rebuilt or re-run via `POST /build-week`, and the updated Android debug APK has not been installed on TVs.
+- Android `Shorts` library loading is verified by compile and code inspection; not yet verified against a live Jellyfin `Shorts` section on TV hardware.
+
+**Next.** Commit and push after approval, rebuild and restart the shared schedule service, trigger `POST /build-week` to regenerate the active Broadcast Week, and install the updated APK on the TVs if using Jellyfin `Shorts`.
+
 ## 2026-11-29 (9+1 channel lineup, server-side weekly scheduler, multi-part episodes, catch-up mode)
 
 **Why.** The 23-channel lineup spread a modest movie library across too many overlapping channels (several with under 10 titles), `GenerationReshuffler` rarely moved overlapping blocks because of its 60% window threshold and exact-duration swap rule, auto-generated 300+ series channels lingered on the shared service, multi-part ("to be continued") TV episodes were shuffled apart, and 22-minute sitcoms on a 30-minute grid produced 8 to 10 minute commercial breaks.

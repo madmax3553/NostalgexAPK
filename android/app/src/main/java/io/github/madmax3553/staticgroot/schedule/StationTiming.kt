@@ -11,17 +11,14 @@ import io.github.madmax3553.staticgroot.channels.MediaType
  * soon enough before a grid line still land on it, so the schedule re-syncs.
  */
 object StationTiming {
-    const val MAX_BREAK_SECONDS = 180L
+    const val MAX_BREAK_SECONDS = 300L
     private const val FINE_GRID = 300L
 
     /**
-     * Shifts a channel's whole grid by a multiple of 5 minutes, so that programs on different
-     * channels start (and their breaks end) at different times. Without it every channel snaps to
-     * the same :00 and :30, and channels with the same runtimes all go to break together.
+     * Clean cable clock alignment (zero per-channel offset) so client-built fallback days align
+     * with :00/:30 (TV) and :00/:15/:30/:45 (movies) just like the server weekly scheduler.
      */
-    fun gridOffset(channelId: Int): Long = Math.floorMod(channelId, PHASES) * FINE_GRID
-
-    private const val PHASES = 6
+    fun gridOffset(channelId: Int): Long = 0L
 
     fun nextStart(endUnix: Long, dayStart: Long, minimumBreak: Long = 30,
         nextType: MediaType = MediaType.MOVIE, startsRepeatedShowBlock: Boolean = false,

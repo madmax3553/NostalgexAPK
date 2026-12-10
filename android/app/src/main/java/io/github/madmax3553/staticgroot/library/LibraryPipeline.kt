@@ -64,6 +64,24 @@ class LibraryPipeline(private val ctx: Context) {
                 }
                 continue
             }
+            if (isShortsSection(section.title)) {
+                val raw = client.loadItems(section.id, "Movie,Video,Episode")
+                var shortCount = 0
+                var trailerCount = 0
+                for (clip in raw) {
+                    val sec = ((clip.RunTimeTicks ?: 0L) + 5_000_000L) / 10_000_000L
+                    val rawName = clip.Name.orEmpty()
+                    if (TRAILER_RE.containsMatchIn(rawName) || sec in 15L..210L) {
+                        if (sec in 15L..240L) {
+                            CommercialClips.fromItem(clip)?.let { commercials.add(it); trailerCount++ }
+                        }
+                        continue
+                    }
+                    mapShortItem(clip)?.let { items.add(it); shortCount++ }
+                }
+                Log.i(TAG, "section '${section.title}' shorts=$shortCount trailers=$trailerCount (raw=${raw.size})")
+                continue
+            }
             Log.i(TAG, "section '${section.title}' collectionType=${section.collectionType} type=${section.type}")
             if (section.type == "show") {
                 val series = client.loadSeries(section.id)
@@ -96,6 +114,18 @@ class LibraryPipeline(private val ctx: Context) {
         previous.forEach { merged[it.id] = it }
         for (section in client.loadSections()) {
             if (CommercialClips.isLibrary(section.title)) continue
+            if (isShortsSection(section.title)) {
+                val raw = client.loadItems(section.id, "Movie,Video,Episode", sinceIso)
+                var count = 0
+                for (clip in raw) {
+                    val sec = ((clip.RunTimeTicks ?: 0L) + 5_000_000L) / 10_000_000L
+                    val rawName = clip.Name.orEmpty()
+                    if (TRAILER_RE.containsMatchIn(rawName) || sec in 15L..210L) continue
+                    mapShortItem(clip)?.let { merged[it.id] = it; count++ }
+                }
+                Log.i(TAG, "LIBRARY incremental shorts changed=$count")
+                continue
+            }
             if (section.type == "show") {
                 val changedSeries = client.loadSeries(section.id, sinceIso)
                 val changedEpisodes = client.loadItems(section.id, "Episode", sinceIso)
@@ -281,8 +311,39 @@ class LibraryPipeline(private val ctx: Context) {
         return channels
     }
 
+    private fun isShortsSection(title: String): Boolean = SHORTS_SECTION_RE.containsMatchIn(title)
+
+    /**
+     * Maps a clip from a Jellyfin Shorts library so server-scheduled Short blocks resolve cleanly
+     * in SharedStation without leaking into regular movie channel pools.
+     */
+    private fun mapShortItem(clip: JellyfinItem): MediaItem? {
+        val base = JellyfinMapping.toMediaItem(clip, isMusicSection = false) ?: return null
+        val rawName = clip.Name.orEmpty().ifBlank { "Short" }
+        val cleanTitle = rawName
+            .replace(SHORT_ID_SUFFIX_RE, "")
+            .replace(SHORT_PREFIX_RE, "")
+            .trim()
+            .ifEmpty { rawName }
+        return base.copy(
+            title = cleanTitle,
+            genres = listOf("Short"),
+            year = null,
+            titleYear = null,
+            tmdbID = null,
+            imdbID = null,
+        )
+    }
+
     companion object {
         private const val TAG = "StaticGroot"
         private const val EPISODE_FETCH_THREADS = 6
+        private val SHORTS_SECTION_RE = Regex("shorts?", RegexOption.IGNORE_CASE)
+        private val TRAILER_RE = Regex("trailer", RegexOption.IGNORE_CASE)
+        private val SHORT_ID_SUFFIX_RE = Regex("\\s*\\[[A-Za-z0-9_-]{6,}\\]\\s*$")
+        private val SHORT_PREFIX_RE = Regex(
+            "^(?:Movie Trailer|SciFiShort|ActionCrime|ToonsShort|ComedyShort|DramaShort|Short Film)\\s*[-:]\\s*",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }

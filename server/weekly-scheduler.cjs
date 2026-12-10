@@ -10,7 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const MAX_BREAK_SECONDS = 180;
+const MAX_BREAK_SECONDS = 300;
+const SHORT_BRIDGE_MAX_SECONDS = 1200;
 const MIN_BREAK_SECONDS = 30;
 const FINE_GRID = 300;
 const MID_BREAK_SECONDS = 60;
@@ -417,14 +418,23 @@ function contentIdentity(item) {
 }
 
 /**
- * Clean cable clock alignment (zero per-channel offset):
- * - TV programs start cleanly on :00 or :30 (1800s grid).
- * - Movies start cleanly on :00, :15, :30 or :45 (900s grid).
+ * Whether an item > 30 min should include a 60s mid-break.
+ * Skips the mid-break if the item already finishes on or within 90s before a clock boundary,
+ * preventing exact-hour (60m) or 2-hour (119-120m) titles from spilling past :00/:30/:15.
  */
-function nextStartAligned(endUnix, dayStart, nextType) {
+function shouldUseMidBreak(item, startUnix, dayStart, nextType, allowMidBreak = true) {
+  if (!allowMidBreak) return false;
+  const dur = item.duration * 60;
+  if (dur <= 1800) return false;
   const grid = nextType === 'movie' ? 900 : 1800;
-  const elapsed = endUnix - dayStart + MIN_BREAK_SECONDS;
-  return dayStart + Math.ceil(elapsed / grid) * grid;
+  const endNoMid = startUnix + dur;
+  const rem = (grid - (((endNoMid - dayStart) % grid) + grid) % grid) % grid;
+  return rem > 90;
+}
+
+function itemRuntimeSeconds(item, startUnix, dayStart, nextType, allowMidBreak = true) {
+  const dur = item.duration * 60;
+  return shouldUseMidBreak(item, startUnix, dayStart, nextType, allowMidBreak) ? dur + MID_BREAK_SECONDS : dur;
 }
 
 function blockRuntimeWithMid(item) {
@@ -432,13 +442,28 @@ function blockRuntimeWithMid(item) {
   return dur > 1800 ? dur + MID_BREAK_SECONDS : dur;
 }
 
-function unitTotalSeconds(unit) {
-  let sum = 0;
-  for (let i = 0; i < unit.length; i++) {
-    sum += blockRuntimeWithMid(unit[i]);
-    if (i + 1 < unit.length) sum += 60; // short 1-min break between parts
+function packDurationSeconds(epList, startUnix, dayStart, interEpBreak) {
+  const allowMid = epList.length === 1;
+  let cur = startUnix;
+  for (let i = 0; i < epList.length; i++) {
+    if (i > 0) cur += interEpBreak;
+    cur += itemRuntimeSeconds(epList[i], cur, dayStart, 'episode', allowMid);
   }
-  return sum;
+  return cur - startUnix;
+}
+
+function unitTotalSeconds(unit, startUnix = 0, dayStart = 0) {
+  const interEpBreak = unit.length > 1 ? 60 : 0;
+  return packDurationSeconds(unit, startUnix, dayStart, interEpBreak);
+}
+
+function allowedShortTagsForChannel(channelId) {
+  const allowedTags = new Set(['general']);
+  if (channelId === 2 || channelId === 6) allowedTags.add('scifi');
+  if (channelId === 2 || channelId === 4 || channelId === 7 || channelId === 8) allowedTags.add('action');
+  if (channelId === 3 || channelId === 5) allowedTags.add('comedy');
+  if (channelId === 9) allowedTags.add('toons');
+  return allowedTags;
 }
 
 function seededHash(str) {
@@ -660,9 +685,11 @@ function buildBroadcastWeek({
     activeIntervals.get(identity).push({ start, end, channelId });
   }
 
-  // Per-channel week tracking for Prime variety
+  // Per-channel week tracking for Prime variety & balanced rotation
+  const itemById = new Map(eligibleItems.map((it) => [it.id, it]));
   const primeUsedThisWeek = new Map(); // channelId -> Set<itemId>
   const movieAiredCount = new Map(); // channelId -> Map<movieId, count>
+  const seriesAiredCount = new Map(); // channelId -> Map<seriesKey, count>
   const daysOutput = []; // [{ channelId, dayKey, blocks }]
   const weekDates = Array.from({ length: 7 }, (_, i) => addDays(weekStartDate, i));
 
@@ -687,6 +714,7 @@ function buildBroadcastWeek({
       if (!pool.length) continue;
       if (!primeUsedThisWeek.has(ch.id)) primeUsedThisWeek.set(ch.id, new Set());
       if (!movieAiredCount.has(ch.id)) movieAiredCount.set(ch.id, new Map());
+      if (!seriesAiredCount.has(ch.id)) seriesAiredCount.set(ch.id, new Map());
       airedTodayOnChannel.set(ch.id, new Set());
 
       const isTvChannel = pool.some((i) => i.type === 'episode');
@@ -702,16 +730,19 @@ function buildBroadcastWeek({
       let lastMovieId = null;
       let lastMovieEnd = 0;
       let lastSeriesKey = null;
-      const usedShortsToday = new Set();
+      const usedShortsInDaypart = new Set();
+      const shortUseCount = new Map();
+      const airedStripsToday = new Set();
+      const allowedTags = allowedShortTagsForChannel(ch.id);
       let seriesRoundRobin = (dIdx * 3 + ch.id) % Math.max(1, orderedSeriesKeys.length);
       let promoIndex = (dIdx * 7 + ch.id) % Math.max(1, promoPool.length);
 
-      function emitItem(item, startUnix) {
+      function emitItem(item, startUnix, nextType, allowMidBreak = true) {
         const dur = item.duration * 60;
         const mId = movieIdentity(item);
         const ident = contentIdentity(item);
         let cur = startUnix;
-        if (dur > 1800) {
+        if (shouldUseMidBreak(item, startUnix, dayStart, nextType, allowMidBreak)) {
           const half = Math.floor(dur / 2);
           blocks.push({ itemId: item.id, startUnix: cur, endUnix: cur + half, isBumper: false, mediaOffsetSeconds: 0, isMidBreak: false, movieIdentity: mId });
           cur += half;
@@ -739,46 +770,125 @@ function buildBroadcastWeek({
         return cur;
       }
 
-      function addBreak(nextItem, fromUnix, toUnix) {
+      function planShortsForGap(fromUnix, toUnix, dp) {
+        if (!shorts.length || toUnix - fromUnix <= MAX_BREAK_SECONDS) {
+          return { picked: [], remainingBreak: Math.max(0, toUnix - fromUnix) };
+        }
+        let cur = fromUnix;
+        const picked = [];
+        const localUsed = new Set();
+        for (let added = 0; added < 2 && toUnix - cur > MAX_BREAK_SECONDS; added++) {
+          const sep = added > 0 ? 60 : 0;
+          const availMin = Math.floor((toUnix - cur - sep - MIN_BREAK_SECONDS) / 60);
+          if (availMin < 4) break;
+          // Prefer unused-in-daypart category-matched shorts; gracefully fall back before allowing a long break.
+          const pools = [
+            (s) => !usedShortsInDaypart.has(`${dp}|${s.id}`) && allowedTags.has(s.tag || 'general'),
+            (s) => !usedShortsInDaypart.has(`${dp}|${s.id}`),
+            (s) => allowedTags.has(s.tag || 'general'),
+            () => true,
+          ];
+          let candidates = [];
+          for (const pred of pools) {
+            candidates = shorts.filter((s) => s.duration <= availMin && !localUsed.has(s.id) && pred(s));
+            if (candidates.length) break;
+          }
+          if (!candidates.length) break;
+          candidates.sort((a, b) =>
+            b.duration - a.duration ||
+            (shortUseCount.get(a.id) || 0) - (shortUseCount.get(b.id) || 0) ||
+            seededHash(`${ch.id}|${cur}|${a.id}`) - seededHash(`${ch.id}|${cur}|${b.id}`)
+          );
+          const chosen = candidates[0];
+          localUsed.add(chosen.id);
+          picked.push({ short: chosen, sep });
+          cur += sep + chosen.duration * 60;
+        }
+        return { picked, remainingBreak: Math.max(0, toUnix - cur) };
+      }
+
+      function planNextStart(fromUnix, nextType, dp, requireMinBreak = false) {
+        if (blocks.length === 0) return { startUnix: fromUnix, plannedShorts: [] };
+        const baseGrid = nextType === 'movie' ? 900 : 1800;
+        const offsetFromDay = fromUnix - dayStart;
+        // Exact boundary landing: avoid a 15-30m jump caused solely by MIN_BREAK_SECONDS.
+        if (!requireMinBreak && offsetFromDay % baseGrid === 0) {
+          return { startUnix: fromUnix, plannedShorts: [] };
+        }
+        const minBreak = requireMinBreak ? 300 : MIN_BREAK_SECONDS;
+        const ceilGrid = (grid) => dayStart + Math.ceil((offsetFromDay + minBreak) / grid) * grid;
+
+        // 1) Direct reach within MAX_BREAK_SECONDS (prefer :00 > :30 > :15/:45)
+        const directGrids = nextType === 'movie' ? [3600, 1800, 900] : [3600, 1800, 900];
+        for (const grid of directGrids) {
+          const cand = ceilGrid(grid);
+          if (cand <= dayEnd && cand - fromUnix <= MAX_BREAK_SECONDS) {
+            return { startUnix: cand, plannedShorts: [] };
+          }
+        }
+
+        // 2) Short-bridged reach to :00 or :30 (and :15/:45 for movies) leaving <= MAX_BREAK_SECONDS bare break
+        if (shorts.length > 0 && !requireMinBreak) {
+          const bridgeGrids = nextType === 'movie' ? [3600, 1800, 900] : [3600, 1800];
+          for (const grid of bridgeGrids) {
+            const cand = ceilGrid(grid);
+            if (cand <= dayEnd && cand - fromUnix <= SHORT_BRIDGE_MAX_SECONDS) {
+              const plan = planShortsForGap(fromUnix, cand, dp);
+              if (plan.picked.length > 0 && plan.remainingBreak <= MAX_BREAK_SECONDS) {
+                return { startUnix: cand, plannedShorts: plan.picked };
+              }
+            }
+          }
+        }
+
+        // 3) Hard-cap fallback: next 5-minute mark (guaranteed <= MAX_BREAK_SECONDS = 300s)
+        const fine = ceilGrid(FINE_GRID);
+        return { startUnix: Math.min(dayEnd, fine), plannedShorts: [] };
+      }
+
+      function clockFitScore(endUnix, nextType, dp) {
+        const offset = endUnix - dayStart;
+        const remHour = (3600 - (offset % 3600)) % 3600;
+        const remHalf = (1800 - (offset % 1800)) % 1800;
+        const remQtr = (900 - (offset % 900)) % 900;
+        if (remHour <= MAX_BREAK_SECONDS) return 0;
+        if (shorts.length > 0 && remHour <= SHORT_BRIDGE_MAX_SECONDS &&
+            planShortsForGap(endUnix, endUnix + remHour, dp).remainingBreak <= MAX_BREAK_SECONDS) {
+          return 1;
+        }
+        if (remHalf <= MAX_BREAK_SECONDS) return 2;
+        if (shorts.length > 0 && remHalf <= SHORT_BRIDGE_MAX_SECONDS &&
+            planShortsForGap(endUnix, endUnix + remHalf, dp).remainingBreak <= MAX_BREAK_SECONDS) {
+          return 3;
+        }
+        if (remQtr <= MAX_BREAK_SECONDS) return 4;
+        return 5;
+      }
+
+      function addBreak(nextItem, fromUnix, toUnix, dp, prePlannedShorts = null) {
         if (toUnix <= fromUnix) return fromUnix;
         let cur = fromUnix;
-        // Fill long gaps (> 5 min) before the next :00/:30 boundary with up to 2 unique, channel-appropriate Shorts.
-        if (shorts.length > 0 && toUnix - cur > 300) {
-          const allowedTags = new Set(['general']);
-          if (ch.id === 2 || ch.id === 6) allowedTags.add('scifi');
-          if (ch.id === 2 || ch.id === 4 || ch.id === 7 || ch.id === 8) allowedTags.add('action');
-          if (ch.id === 3 || ch.id === 5) allowedTags.add('comedy');
-          if (ch.id === 9) allowedTags.add('toons');
-          let added = 0;
-          while (added < 2 && toUnix - cur > 300) {
-            const sep = added > 0 ? 60 : 0;
-            const availMin = Math.floor((toUnix - cur - sep - MIN_BREAK_SECONDS) / 60);
-            const candidates = shorts.filter((s) =>
-              s.duration <= availMin &&
-              !usedShortsToday.has(s.id) &&
-              allowedTags.has(s.tag || 'general')
-            );
-            if (!candidates.length) break;
-            candidates.sort((a, b) => b.duration - a.duration || seededHash(`${ch.id}|${cur}|${a.id}`) - seededHash(`${ch.id}|${cur}|${b.id}`));
-            const picked = candidates[0];
-            usedShortsToday.add(picked.id);
-            if (sep > 0) {
-              blocks.push({
-                itemId: nextItem.id, startUnix: cur, endUnix: cur + sep,
-                isBumper: true, mediaOffsetSeconds: 0, isMidBreak: false,
-                movieIdentity: movieIdentity(nextItem),
-                commercials: pickCommercials(commercials, sep, `${ch.id}|${cur}|sbrk`),
-              });
-              cur += sep;
-            }
-            const sDur = picked.duration * 60;
+        const toInsert = prePlannedShorts !== null
+          ? prePlannedShorts
+          : (shorts.length > 0 && toUnix - cur > MAX_BREAK_SECONDS ? planShortsForGap(cur, toUnix, dp).picked : []);
+        for (const { short: picked, sep } of toInsert) {
+          if (sep > 0) {
             blocks.push({
-              itemId: picked.id, startUnix: cur, endUnix: cur + sDur,
-              isBumper: false, mediaOffsetSeconds: 0, isMidBreak: false, isShort: true, movieIdentity: null,
+              itemId: nextItem.id, startUnix: cur, endUnix: cur + sep,
+              isBumper: true, mediaOffsetSeconds: 0, isMidBreak: false,
+              movieIdentity: movieIdentity(nextItem),
+              commercials: pickCommercials(commercials, sep, `${ch.id}|${cur}|sbrk`),
             });
-            cur += sDur;
-            added++;
+            cur += sep;
           }
+          const sDur = picked.duration * 60;
+          blocks.push({
+            itemId: picked.id, startUnix: cur, endUnix: cur + sDur,
+            isBumper: false, mediaOffsetSeconds: 0, isMidBreak: false, isShort: true, movieIdentity: null,
+          });
+          usedShortsInDaypart.add(`${dp}|${picked.id}`);
+          shortUseCount.set(picked.id, (shortUseCount.get(picked.id) || 0) + 1);
+          cur += sDur;
         }
         if (toUnix <= cur) return cur;
         const dur = toUnix - cur;
@@ -803,8 +913,11 @@ function buildBroadcastWeek({
         const counts = movieAiredCount.get(ch.id);
         const primeUsed = primeUsedThisWeek.get(ch.id);
         const ranked = movies
-          .filter((m) => {
-            const total = blockRuntimeWithMid(m);
+          .map((m) => {
+            const total = itemRuntimeSeconds(m, atUnix, dayStart, 'movie', true);
+            return { m, total, fit: clockFitScore(atUnix + total, 'movie', dp) };
+          })
+          .filter(({ m, total }) => {
             if (atUnix + total > dayEnd) return false;
             const mId = movieIdentity(m);
             if (mId === lastMovieId && atUnix - lastMovieEnd < 300) return false;
@@ -812,131 +925,185 @@ function buildBroadcastWeek({
             return true;
           })
           .sort((a, b) => {
-            const aOver = overlapsStation(contentIdentity(a), atUnix, atUnix + blockRuntimeWithMid(a)) ? 1 : 0;
-            const bOver = overlapsStation(contentIdentity(b), atUnix, atUnix + blockRuntimeWithMid(b)) ? 1 : 0;
+            const aOver = overlapsStation(contentIdentity(a.m), atUnix, atUnix + a.total) ? 1 : 0;
+            const bOver = overlapsStation(contentIdentity(b.m), atUnix, atUnix + b.total) ? 1 : 0;
             if (aOver !== bOver) return aOver - bOver;
             if (dp === 'prime') {
-              const aUsed = primeUsed.has(a.id) ? 1 : 0;
-              const bUsed = primeUsed.has(b.id) ? 1 : 0;
+              const aUsed = primeUsed.has(a.m.id) ? 1 : 0;
+              const bUsed = primeUsed.has(b.m.id) ? 1 : 0;
               if (aUsed !== bUsed) return aUsed - bUsed;
             }
-            const aCnt = counts.get(movieIdentity(a)) || 0;
-            const bCnt = counts.get(movieIdentity(b)) || 0;
+            const aCnt = counts.get(movieIdentity(a.m)) || 0;
+            const bCnt = counts.get(movieIdentity(b.m)) || 0;
+            if (Math.abs(aCnt - bCnt) >= 2) return aCnt - bCnt;
+            if (a.fit !== b.fit) return a.fit - b.fit;
             if (aCnt !== bCnt) return aCnt - bCnt;
-            return seededHash(`${dayKey}|${ch.id}|${a.id}`) - seededHash(`${dayKey}|${ch.id}|${b.id}`);
+            return seededHash(`${dayKey}|${ch.id}|${a.m.id}`) - seededHash(`${dayKey}|${ch.id}|${b.m.id}`);
           });
-        return ranked[0] || null;
+        return ranked[0]?.m || null;
+      }
+
+      function buildBestPack(seriesKey, unit, unitCount, atUnix, dp) {
+        const baseDur = unit[0].duration;
+        if (unit.length > 1) {
+          const interEpBreak = 60;
+          const total = packDurationSeconds(unit, atUnix, dayStart, interEpBreak);
+          if (atUnix + total > dayEnd) return null;
+          if (overlapsStation(`series:${seriesKey}`, atUnix, atUnix + total, ch.id)) return null;
+          return {
+            toAir: [...unit], unitsConsumed: 1, interEpBreak, total,
+            fit: clockFitScore(atUnix + total, 'episode', dp),
+          };
+        }
+        const interEpBreak = baseDur <= 26 ? 60 : 60;
+        const maxPack = baseDur <= 15 ? 5 : baseDur <= 26 ? 3 : (baseDur >= 36 && baseDur <= 45) ? 2 : 1;
+        const maxSpan = baseDur <= 15 ? 3600 : baseDur <= 26 ? 4320 : 5400;
+        const startIdx = getCursor(seriesKey, dp);
+        const options = [];
+        const eps = [unit[0]];
+        for (let k = 1; k <= maxPack; k++) {
+          if (k > 1) {
+            const nextUnit = seriesUnits.get(seriesKey)[(startIdx + k - 1) % unitCount];
+            if (!nextUnit || nextUnit.length > 1) break;
+            const d = nextUnit[0].duration;
+            if (baseDur <= 15 && d > 15) break;
+            if (baseDur <= 26 && d > 26) break;
+            if (baseDur >= 36 && (d < 36 || d > 45)) break;
+            eps.push(nextUnit[0]);
+          }
+          const total = packDurationSeconds(eps, atUnix, dayStart, interEpBreak);
+          if (k > 1 && total > maxSpan) break;
+          if (atUnix + total > dayEnd) break;
+          if (overlapsStation(`series:${seriesKey}`, atUnix, atUnix + total, ch.id)) break;
+          const fit = clockFitScore(atUnix + total, 'episode', dp);
+          // Slight preference for packing tiny cartoons into >= 25m blocks and keeping regular shows tidy.
+          const prefPenalty = (baseDur <= 15 && total < 1500) ? 1.5 : (k > 1 && baseDur >= 36 && fit >= 4) ? 0.5 : 0;
+          options.push({
+            toAir: [...eps], unitsConsumed: k, interEpBreak, total, fit,
+            rank: fit + prefPenalty + (k === 1 ? 0 : 0.05 * k),
+          });
+        }
+        if (!options.length) return null;
+        options.sort((a, b) => a.rank - b.rank || a.total - b.total);
+        return options[0];
       }
 
       function pickTvUnit(atUnix, dp) {
         if (!orderedSeriesKeys.length) return null;
-        const localHour = zonedParts(atUnix, timeZone).hour;
-        const preferredStrip = dp === 'prime' ? stripMap.get(localHour) : null;
-        const candidates = [];
-        if (preferredStrip) candidates.push(preferredStrip);
-        // Rotate through Home Channel series first, then rerun series
-        for (let offset = 0; offset < orderedSeriesKeys.length; offset++) {
-          const sk = orderedSeriesKeys[(seriesRoundRobin + offset) % orderedSeriesKeys.length];
-          if (sk !== preferredStrip) candidates.push(sk);
+        const local = zonedParts(atUnix, timeZone);
+        const stripCandidate = dp === 'prime' && local.minute <= 15 && !airedStripsToday.has(local.hour)
+          ? stripMap.get(local.hour)
+          : null;
+
+        // Try Daily Strip first when aligned near the top of its strip hour
+        if (stripCandidate) {
+          const units = seriesUnits.get(stripCandidate);
+          if (units && units.length) {
+            const idx = getCursor(stripCandidate, dp);
+            const unit = units[idx % units.length];
+            const pack = buildBestPack(stripCandidate, unit, units.length, atUnix, dp);
+            if (pack) {
+              return { seriesKey: stripCandidate, unit, unitCount: units.length, pack, stripHour: local.hour };
+            }
+          }
         }
 
-        // Strict zero-simultaneous-overlap across channels
+        const candidates = [];
+        for (let offset = 0; offset < orderedSeriesKeys.length; offset++) {
+          const sk = orderedSeriesKeys[(seriesRoundRobin + offset) % orderedSeriesKeys.length];
+          if (sk !== stripCandidate) candidates.push({ sk, offset });
+        }
+
+        // Strict zero-simultaneous-overlap across channels; balance series airings while preferring clock-fit
+        const sCounts = seriesAiredCount.get(ch.id);
         for (const allowSameSeries of [false, true]) {
-          for (const sk of candidates) {
-            if (!allowSameSeries && sk === lastSeriesKey && sk !== preferredStrip) continue;
+          const viable = [];
+          for (const { sk, offset } of candidates) {
+            if (!allowSameSeries && sk === lastSeriesKey) continue;
             const units = seriesUnits.get(sk);
             if (!units || !units.length) continue;
             const idx = getCursor(sk, dp);
             const unit = units[idx % units.length];
-            const total = unitTotalSeconds(unit);
-            if (atUnix + total > dayEnd) continue;
-            const ident = `series:${sk}`;
-            if (overlapsStation(ident, atUnix, atUnix + total, ch.id)) continue;
-            return { seriesKey: sk, unit, unitCount: units.length };
+            const pack = buildBestPack(sk, unit, units.length, atUnix, dp);
+            if (!pack) continue;
+            const isHome = homeBySeries.get(sk) === ch.id ? 0 : 1;
+            const cnt = sCounts.get(sk) || 0;
+            viable.push({ seriesKey: sk, unit, unitCount: units.length, pack, stripHour: null, isHome, cnt, offset });
+            if (viable.length >= 12) break;
           }
+          if (!viable.length) continue;
+          const minHome = Math.min(...viable.map((v) => v.isHome));
+          const homePool = viable.filter((v) => v.isHome === minHome);
+          const minCnt = Math.min(...homePool.map((v) => v.cnt));
+          // Keep every series within 1 airing of the least-aired series on the channel, then optimize clock fit.
+          const fairPool = homePool.filter((v) => v.cnt <= minCnt + 1);
+          fairPool.sort((a, b) =>
+            a.pack.fit - b.pack.fit ||
+            a.cnt - b.cnt ||
+            a.offset - b.offset
+          );
+          return fairPool[0];
         }
         return null;
       }
 
       while (cursor < dayEnd) {
-        const plannedMovieStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'movie') : cursor;
-        const plannedTvStart = blocks.length > 0 ? nextStartAligned(cursor, dayStart, 'episode') : cursor;
+        const dpNow = daypartOf(cursor, timeZone);
+        const moviePlan = planNextStart(cursor, 'movie', dpNow, !isTvChannel && movies.length === 1);
+        const tvPlan = planNextStart(cursor, 'episode', dpNow, false);
+        const plannedMovieStart = moviePlan.startUnix;
+        const plannedTvStart = tvPlan.startUnix;
         const dp = daypartOf(isTvChannel ? plannedTvStart : plannedMovieStart, timeZone);
         if (!isTvChannel || (movies.length > 0 && orderedSeriesKeys.length === 0)) {
           const movie = pickMovie(plannedMovieStart, dp);
           if (!movie) break;
+          const mDur = itemRuntimeSeconds(movie, plannedMovieStart, dayStart, 'movie', true);
           if (blocks.length > 0) {
-            if (plannedMovieStart + blockRuntimeWithMid(movie) > dayEnd) break;
-            cursor = addBreak(movie, cursor, plannedMovieStart);
+            if (plannedMovieStart + mDur > dayEnd) break;
+            cursor = addBreak(movie, cursor, plannedMovieStart, dp, moviePlan.plannedShorts);
           }
-          if (overlapsStation(contentIdentity(movie), cursor, cursor + blockRuntimeWithMid(movie), ch.id)) {
+          if (overlapsStation(contentIdentity(movie), cursor, cursor + mDur, ch.id)) {
             stats.simultaneousConflicts++;
           }
-          cursor = emitItem(movie, cursor);
+          cursor = emitItem(movie, cursor, 'movie', true);
         } else {
           const pick = pickTvUnit(plannedTvStart, dp);
           if (!pick) {
             // Fallback to a movie on mixed channels like TOONS
             const movie = pickMovie(plannedMovieStart, dp);
             if (!movie) break;
+            const mDur = itemRuntimeSeconds(movie, plannedMovieStart, dayStart, 'movie', true);
             if (blocks.length > 0) {
-              if (plannedMovieStart + blockRuntimeWithMid(movie) > dayEnd) break;
-              cursor = addBreak(movie, cursor, plannedMovieStart);
+              if (plannedMovieStart + mDur > dayEnd) break;
+              cursor = addBreak(movie, cursor, plannedMovieStart, dp, moviePlan.plannedShorts);
             }
-            cursor = emitItem(movie, cursor);
+            cursor = emitItem(movie, cursor, 'movie', true);
             continue;
           }
-          const { seriesKey, unit, unitCount } = pick;
-          // Clock-friendly HBO/cable packing:
-          // - Short sitcoms (<= 25 min): pack 3 if they fit in a 60-min slot, else 2 with a 2-min break.
-          // - Hour-long dramas (36..52 min): pack 2 into a 90-min block (:00 -> :30 -> :00) with a 2-min break!
-          const toAir = [...unit];
-          let unitsConsumed = 1;
-          const interEpBreak = unit[0].duration <= 25 ? 60 : 120;
-          if (unit.length === 1 && unit[0].duration <= 25) {
-            let running = blockRuntimeWithMid(unit[0]);
-            for (let extra = 1; extra <= 2; extra++) {
-              const nextIdx = (getCursor(seriesKey, dp) + extra) % unitCount;
-              const nextUnit = seriesUnits.get(seriesKey)[nextIdx];
-              if (!nextUnit || nextUnit.length > 1 || nextUnit[0].duration > 25) break;
-              const addDur = interEpBreak + blockRuntimeWithMid(nextUnit[0]);
-              if (running + addDur > 3570) break; // keep 3-ep sitcom block cleanly inside 60 min!
-              if (plannedTvStart + running + addDur > dayEnd) break;
-              if (overlapsStation(`series:${seriesKey}`, plannedTvStart, plannedTvStart + running + addDur, ch.id)) break;
-              toAir.push(nextUnit[0]);
-              running += addDur;
-              unitsConsumed++;
-            }
-            if (toAir.length === 3) stats.shortSitcomHours++;
-          } else if (unit.length === 1 && unit[0].duration >= 36 && unit[0].duration <= 52) {
-            const nextIdx = (getCursor(seriesKey, dp) + 1) % unitCount;
-            const nextUnit = seriesUnits.get(seriesKey)[nextIdx];
-            if (nextUnit && nextUnit.length === 1 && nextUnit[0].duration >= 36 && nextUnit[0].duration <= 52) {
-              const running = blockRuntimeWithMid(unit[0]) + interEpBreak + blockRuntimeWithMid(nextUnit[0]);
-              if (running <= 5370 && plannedTvStart + running <= dayEnd &&
-                  !overlapsStation(`series:${seriesKey}`, plannedTvStart, plannedTvStart + running, ch.id)) {
-                toAir.push(nextUnit[0]);
-                unitsConsumed = 2;
-              }
-            }
-          }
+          const { seriesKey, unit, unitCount, pack, stripHour } = pick;
+          const { toAir, unitsConsumed, interEpBreak, total } = pack;
+          if (toAir.length >= 3 && unit[0].duration <= 26) stats.shortSitcomHours++;
 
           if (blocks.length > 0) {
-            const needed = toAir.reduce((a, ep, i) => a + blockRuntimeWithMid(ep) + (i > 0 ? interEpBreak : 0), 0);
-            if (plannedTvStart + needed > dayEnd) break;
-            cursor = addBreak(toAir[0], cursor, plannedTvStart);
+            if (plannedTvStart + total > dayEnd) break;
+            cursor = addBreak(toAir[0], cursor, plannedTvStart, dp, tvPlan.plannedShorts);
           }
 
+          if (stripHour != null) airedStripsToday.add(stripHour);
           if (unit.length > 1) stats.multiPartGroupsScheduled++;
+          const allowMid = toAir.length === 1;
           for (let eIdx = 0; eIdx < toAir.length; eIdx++) {
             const ep = toAir[eIdx];
-            if (eIdx > 0) cursor = addBreak(ep, cursor, cursor + interEpBreak);
-            if (overlapsStation(contentIdentity(ep), cursor, cursor + blockRuntimeWithMid(ep), ch.id)) {
+            if (eIdx > 0) cursor = addBreak(ep, cursor, cursor + interEpBreak, dp, []);
+            const epDur = itemRuntimeSeconds(ep, cursor, dayStart, 'episode', allowMid);
+            if (overlapsStation(contentIdentity(ep), cursor, cursor + epDur, ch.id)) {
               stats.simultaneousConflicts++;
             }
-            cursor = emitItem(ep, cursor);
+            cursor = emitItem(ep, cursor, 'episode', allowMid);
           }
           for (let u = 0; u < unitsConsumed; u++) advanceCursor(seriesKey, dp, unitCount);
+          const sCounts = seriesAiredCount.get(ch.id);
+          sCounts.set(seriesKey, (sCounts.get(seriesKey) || 0) + 1);
           lastSeriesKey = seriesKey;
           seriesRoundRobin = (seriesRoundRobin + 1) % Math.max(1, orderedSeriesKeys.length);
         }
@@ -944,18 +1111,28 @@ function buildBroadcastWeek({
 
       if (cursor < dayEnd && blocks.length > 0) {
         const lastProgram = [...blocks].reverse().find((b) => !b.isBumper) || blocks[blocks.length - 1];
-        const promo = promoPool.length > 0 ? promoPool[promoIndex++ % promoPool.length] : null;
-        blocks.push({
-          itemId: lastProgram.itemId,
-          startUnix: cursor,
-          endUnix: dayEnd,
-          isBumper: true,
-          mediaOffsetSeconds: 0,
-          isMidBreak: false,
-          movieIdentity: lastProgram.movieIdentity || null,
-          promo,
-          commercials: pickCommercials(commercials, dayEnd - cursor, `${ch.id}|${cursor}|end`),
-        });
+        const lastItem = itemById.get(lastProgram.itemId) || { id: lastProgram.itemId, type: 'episode', title: '' };
+        const endDp = daypartOf(cursor, timeZone);
+        if (shorts.length > 0 && dayEnd - cursor > MAX_BREAK_SECONDS) {
+          const endPlan = planShortsForGap(cursor, dayEnd, endDp);
+          if (endPlan.picked.length > 0) {
+            cursor = addBreak(lastItem, cursor, dayEnd, endDp, endPlan.picked);
+          }
+        }
+        if (cursor < dayEnd) {
+          const promo = promoPool.length > 0 ? promoPool[promoIndex++ % promoPool.length] : null;
+          blocks.push({
+            itemId: lastProgram.itemId,
+            startUnix: cursor,
+            endUnix: dayEnd,
+            isBumper: true,
+            mediaOffsetSeconds: 0,
+            isMidBreak: false,
+            movieIdentity: lastProgram.movieIdentity || null,
+            promo,
+            commercials: pickCommercials(commercials, dayEnd - cursor, `${ch.id}|${cursor}|end`),
+          });
+        }
       }
 
       stats.totalBlocks += blocks.length;
