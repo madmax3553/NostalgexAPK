@@ -90,8 +90,9 @@ object LibraryMaintenance {
     @Synchronized fun attachFresh(
         ctx: Context, client: JellyfinClient, stationId: String, store: LaunchSnapshotStore,
         items: List<MediaItem>, commercials: List<CommercialClip>, published: HashMap<String, List<StoredBlock>>,
+        setupVersion: Int = 0,
     ) = attach(State(ctx.applicationContext, client, stationId, store, items, commercials, published,
-        LibraryMeta(fullLoadAt = nowSec()), poolsReady = true, justLoaded = true, loadedAtSec = nowSec()))
+        LibraryMeta(fullLoadAt = nowSec(), setupVersion = setupVersion), poolsReady = true, justLoaded = true, loadedAtSec = nowSec()))
 
     /** After a warm launch: the items are the saved snapshot's, and the channels have placeholder pools. */
     @Synchronized fun attachWarm(
@@ -132,6 +133,13 @@ object LibraryMaintenance {
 
     private fun poll(s: State) {
         val shared = AppSession.sharedStation ?: return
+        val remoteSetup = runCatching { shared.currentSetup() }.getOrNull()
+        if (remoteSetup != null && remoteSetup.version != s.meta.setupVersion) {
+            Log.i(TAG, "LIBRARY server setup version changed ${s.meta.setupVersion} -> ${remoteSetup.version}; invalidating cached days")
+            synchronized(s.published) { s.published.clear() }
+            s.noProgram.clear()
+            s.meta = s.meta.copy(setupVersion = remoteSetup.version)
+        }
         val lib = try {
             shared.library()
         } catch (e: JellyfinException) {
@@ -293,15 +301,23 @@ object LibraryMaintenance {
             synchronized(s.published) { s.published[key(channelId, date)] = shared.storedBlocks(blocks) }
         }
 
-        // What is missing, after taking what other TVs already published.
+        // What is missing, after taking what other TVs or server builds already published.
         val missing = LinkedHashMap<LocalDate, MutableList<Int>>()
+        var fetched = 0
         for (channel in AppSession.channels) for (date in dates) {
             if (published(channel.id, date) != null || key(channel.id, date) in s.noProgram) continue
             val theirs = try { shared.existing(channel, date.toString(), s.lookup) } catch (e: Exception) { null }
-            if (!theirs.isNullOrEmpty()) install(channel.id, date, theirs)
+            if (!theirs.isNullOrEmpty()) { install(channel.id, date, theirs); fetched++ }
             else missing.getOrPut(date) { ArrayList() }.add(channel.id)
         }
-        if (missing.isEmpty()) return
+        if (missing.isEmpty()) {
+            if (fetched > 0) {
+                saveSnapshot(s)
+                AppSession.notifySchedulesUpdated()
+                Log.i(TAG, "LIBRARY refreshed $fetched published channel-days from server")
+            }
+            return
+        }
 
         if (!s.poolsReady) applyItems(s, s.items, s.commercials, s.meta.counts, s.meta.probeAtIso, full = false)
         val channels = AppSession.channels

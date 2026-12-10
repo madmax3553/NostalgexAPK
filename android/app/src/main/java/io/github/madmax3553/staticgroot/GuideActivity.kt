@@ -555,11 +555,27 @@ class GuideActivity : Activity() {
                 refreshStatusBadge()
                 dialog.dismiss()
             }
-        } else if (item != null && playback.entry?.block?.isBumper != true) {
-            addControlPill("⏮ START OVER") {
+        } else if (item != null) {
+            val isEpisode = item.type == io.github.madmax3553.staticgroot.channels.MediaType.EPISODE
+            val bingeLabel = when {
+                playback.catchUpMode && isEpisode -> "⏮ RESTART EP"
+                isEpisode -> "▶ BINGE SERIES"
+                else -> "⏮ START OVER"
+            }
+            addControlPill(bingeLabel) {
                 ch?.let { playback.playCatchUp(it, item) }
                 refreshStatusBadge()
                 dialog.dismiss()
+            }
+            if (playback.catchUpMode && isEpisode) {
+                val nextEp = AppSession.nextEpisodeInSeries(item)
+                if (nextEp != null) {
+                    addControlPill("⏭ NEXT EP") {
+                        ch?.let { playback.playCatchUp(it, nextEp) }
+                        refreshStatusBadge()
+                        dialog.dismiss()
+                    }
+                }
             }
         }
 
@@ -610,7 +626,12 @@ class GuideActivity : Activity() {
             }
         }
 
-        card.addView(controlsRow)
+        val controlsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            addView(controlsRow)
+        }
+        card.addView(controlsScroll)
         outer.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         dialog.setContentView(outer)
 

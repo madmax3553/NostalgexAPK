@@ -287,12 +287,14 @@ class MainActivity : Activity() {
         var disabledGenerated = emptySet<Int>()
         var serverGenerated: List<io.github.madmax3553.staticgroot.schedule.SharedChannel> = emptyList()
         var currentGeneration = 0
+        var currentSetupVersion = 0
         if (shared != null) {
             runOnUiThread { status.text = "Reading shared channel setup…" }
             try {
                 val setup = shared.setup(config.channels, stationZone.id)
                 stationZone = ZoneId.of(setup.timeZone)
                 currentGeneration = setup.generation
+                currentSetupVersion = setup.version
                 // Generated channels (id from DYNAMIC_CHANNEL_ID_BASE) have no rules, so they are not
                 // built here. They are rebuilt from the library and merged with serverGenerated below.
                 config = config.copy(channels = setup.channels
@@ -421,13 +423,20 @@ class MainActivity : Activity() {
                 items = items,
                 commercials = commercials,
                 publishedDays = publishedMap,
+                library = io.github.madmax3553.staticgroot.schedule.LibraryMeta(
+                    fullLoadAt = System.currentTimeMillis() / 1000,
+                    setupVersion = currentSetupVersion,
+                ),
             )
             Thread { snapshotStore.save(snap) }.apply { isDaemon = true; name = "save-snapshot" }.start()
         }
         Log.i(TAG, "LAUNCH cold complete in ${System.currentTimeMillis() - launchStartMs}ms")
         startMusicEnrichment(items, musicStore)
         if (stationId != null && shared != null && items.isNotEmpty()) {
-            LibraryMaintenance.attachFresh(applicationContext, client, stationId, snapshotStore, items, commercials, publishedMap)
+            LibraryMaintenance.attachFresh(
+                applicationContext, client, stationId, snapshotStore, items, commercials, publishedMap,
+                setupVersion = currentSetupVersion,
+            )
         }
         runOnUiThread {
             startActivity(Intent(this, GuideActivity::class.java))
@@ -479,11 +488,11 @@ class MainActivity : Activity() {
 
             val nowUnix = System.currentTimeMillis() / 1000
             val startDate = io.github.madmax3553.staticgroot.schedule.LocalDays.broadcastDate(nowUnix, stationZone)
-            val sameGeneration = snapshot.generation == setup.generation
+            val cacheValid = snapshot.generation == setup.generation && snapshot.library.setupVersion == setup.version
 
             AppSession.stationZone = stationZone
             AppSession.init(File(filesDir, "day_history"))
-            val updatedPublished = HashMap(if (sameGeneration) snapshot.publishedDays else emptyMap())
+            val updatedPublished = HashMap(if (cacheValid) snapshot.publishedDays else emptyMap())
             var foregroundInstalled = 0
 
             for (offset in 0L..1L) {
@@ -492,7 +501,7 @@ class MainActivity : Activity() {
                 val dayStart = io.github.madmax3553.staticgroot.schedule.LocalDays.dayStartFor(date, stationZone)
                 for (ch in visibleChannels) {
                     val key = "${ch.id}|$dayKey"
-                    val cachedStored = if (sameGeneration) updatedPublished[key] else null
+                    val cachedStored = if (cacheValid) updatedPublished[key] else null
                     val blocks = if (cachedStored != null) {
                         shared.resolve(io.github.madmax3553.staticgroot.schedule.SharedDay(cachedStored, setup.generation), lookup)
                     } else {
@@ -522,10 +531,11 @@ class MainActivity : Activity() {
             }
 
             val fastMs = System.currentTimeMillis() - launchStartMs
-            Log.i(TAG, "LAUNCH warm fast-path ready in ${fastMs}ms (gen=${setup.generation} targetCh=${runtimeChannels[targetIdx].id} visibleLoaded=$foregroundInstalled)")
+            Log.i(TAG, "LAUNCH warm fast-path ready in ${fastMs}ms (gen=${setup.generation} ver=${setup.version} cacheValid=$cacheValid targetCh=${runtimeChannels[targetIdx].id} visibleLoaded=$foregroundInstalled)")
+            val updatedMeta = snapshot.library.copy(setupVersion = setup.version)
             LibraryMaintenance.attachWarm(
                 applicationContext, client, stationId, snapshotStore,
-                snapshot.items, snapshot.commercials, updatedPublished, snapshot.library,
+                snapshot.items, snapshot.commercials, updatedPublished, updatedMeta,
             )
             runOnUiThread {
                 startActivity(Intent(this, GuideActivity::class.java))
@@ -540,10 +550,10 @@ class MainActivity : Activity() {
                     setup = setup,
                     stationZone = stationZone,
                     startDate = startDate,
-                    sameGeneration = sameGeneration,
+                    cacheValid = cacheValid,
                     runtimeChannels = runtimeChannels,
                     lookup = lookup,
-                    snapshot = snapshot,
+                    snapshot = snapshot.copy(library = updatedMeta),
                     updatedPublished = updatedPublished,
                     snapshotStore = snapshotStore,
                 )
@@ -562,7 +572,7 @@ class MainActivity : Activity() {
         setup: io.github.madmax3553.staticgroot.schedule.StationSetup,
         stationZone: ZoneId,
         startDate: java.time.LocalDate,
-        sameGeneration: Boolean,
+        cacheValid: Boolean,
         runtimeChannels: List<ChannelRuntime>,
         lookup: Map<String, MediaItem>,
         snapshot: io.github.madmax3553.staticgroot.schedule.LaunchSnapshot,
@@ -581,7 +591,7 @@ class MainActivity : Activity() {
                     val key = "${ch.id}|$dayKey"
                     ch to fetchPool.submit<Pair<List<io.github.madmax3553.staticgroot.schedule.Block>?, Boolean>> {
                         val cachedStored = synchronized(updatedPublished) {
-                            if (sameGeneration) updatedPublished[key] else null
+                            if (cacheValid) updatedPublished[key] else null
                         }
                         if (cachedStored != null) {
                             shared.resolve(io.github.madmax3553.staticgroot.schedule.SharedDay(cachedStored, setup.generation), lookup) to false
