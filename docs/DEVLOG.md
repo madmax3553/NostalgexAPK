@@ -7,7 +7,9 @@ Commits carry the detail of *what*; this carries the *why*.
 
 **Why.** On a TV the first offline screen looked bolted on: the clock and message sat in a boxed panel with stock Android buttons over the clip, and the clip changed card every 20 seconds, which was irritating to look at.
 
-**Shipped.** Nothing installed. StaticGroot 0.1.43 (44) builds from master, 9.5 MB. The TVs that were updated have 0.1.41 (42).
+**Shipped.** StaticGroot 0.1.43 (44) debug build, 9.4 MB, installed on the Sony Android TV and one Fire TV Stick (AFTMA08C15), both from 0.1.41. This build also carries the 0.1.42 changes below. Both launched from their snapshot with 11 channels from the service: 1.5 s to the guide on the Sony, 3.6 s on the Fire TV Stick. A second Fire TV Stick is still not updated; it refuses the debug connection as unauthorized.
+
+**Reported from a TV.** The owner tried the build and reports it works. Which parts were tried was not recorded, so the items under Verified below are still the only ones checked by measurement.
 
 **Changed.**
 - Both cards now share the same furniture in the same place: a GROOT ident disc with an empty clock window, an empty caption plate under it, and a clear strip along the bottom. The app draws the time into the window and the status into the plate, in the clip's own 1280x720 coordinates, so they read as part of the pattern on either card. The positions live in `scripts/make-offline-clip.sh` and `OfflineActivity.kt` and must match.
