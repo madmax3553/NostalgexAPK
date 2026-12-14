@@ -24,7 +24,7 @@ object AppSession {
     @Volatile var sharedStation: io.github.madmax3553.staticgroot.schedule.SharedStation? = null
     @Volatile var lastChannelId: Int? = null
     @Volatile var onSchedulesUpdated: (() -> Unit)? = null
-    var stationZone: ZoneId = ZoneId.systemDefault()
+    @Volatile var stationZone: ZoneId = ZoneId.systemDefault()
 
     fun init(historyDir: File) {
         scheduler = ChannelScheduler(stationZone, FileDayHistory(historyDir))

@@ -40,6 +40,7 @@ import io.github.madmax3553.staticgroot.jellyfin.JellyfinItem
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinMapping
 import io.github.madmax3553.staticgroot.library.LibraryMaintenance
 import io.github.madmax3553.staticgroot.library.LibraryPipeline
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import java.io.File
 import java.time.ZoneId
 import java.util.UUID
@@ -291,8 +292,9 @@ class MainActivity : Activity() {
         if (shared != null) {
             runOnUiThread { status.text = "Reading shared channel setup…" }
             try {
+                val stationTime = shared.syncClock(NorthAmericaTimeZone.zoneIds)
                 val setup = shared.setup(config.channels, stationZone.id)
-                stationZone = ZoneId.of(setup.timeZone)
+                stationZone = StationClock.zone(stationTime.timeZone)
                 currentGeneration = setup.generation
                 currentSetupVersion = setup.version
                 // Generated channels (id from DYNAMIC_CHANNEL_ID_BASE) have no rules, so they are not
@@ -311,7 +313,7 @@ class MainActivity : Activity() {
             assets.open("channels-memberships.json").bufferedReader().use { it.readText() },
         )
         val tParsed = System.currentTimeMillis()
-        val clock = FilterClock(System.currentTimeMillis() / 1000, stationZone)
+        val clock = FilterClock(StationClock.nowUnix(), stationZone)
         val staticChannels = ChannelPools.buildAll(config, items, enrichment = enrichment, memberships = memberships, clock = clock)
         val channels = buildLineup(config, staticChannels, items, shared, stationZone, clock, disabledGenerated, serverGenerated)
         val tBuilt = System.currentTimeMillis()
@@ -417,14 +419,14 @@ class MainActivity : Activity() {
                 stationId = stationId,
                 generation = currentGeneration,
                 timeZone = stationZone.id,
-                savedAtEpochSeconds = System.currentTimeMillis() / 1000,
+                savedAtEpochSeconds = StationClock.nowUnix(),
                 lastChannelId = AppSession.lastChannelId,
                 channels = channels.map { it.definition },
                 items = items,
                 commercials = commercials,
                 publishedDays = publishedMap,
                 library = io.github.madmax3553.staticgroot.schedule.LibraryMeta(
-                    fullLoadAt = System.currentTimeMillis() / 1000,
+                    fullLoadAt = StationClock.nowUnix(),
                     setupVersion = currentSetupVersion,
                 ),
             )
@@ -465,8 +467,9 @@ class MainActivity : Activity() {
             val displaySettings = DisplaySettings(this)
             val defaultZone = displaySettings.resolveZoneId(ZoneId.of(snapshot.timeZone))
             val config = ChannelConfigLoader.parse(assets.open("channels.json").bufferedReader().use { it.readText() })
+            val stationTime = shared.syncClock(NorthAmericaTimeZone.zoneIds)
             val setup = shared.setup(config.channels, defaultZone.id)
-            val stationZone = ZoneId.of(setup.timeZone)
+            val stationZone = StationClock.zone(stationTime.timeZone)
             val enabledById = setup.channels.filter { it.enabled }.associateBy { it.id }
             val activeDefs = snapshot.channels.mapNotNull { enabledById[it.id]?.definition }
                 .ifEmpty { setup.channels.filter { it.enabled }.map { it.definition } }
@@ -486,7 +489,7 @@ class MainActivity : Activity() {
             val visibleIndices = (-1..GuideNav.VISIBLE).map { Math.floorMod(targetIdx + it, runtimeChannels.size) }.distinct()
             val visibleChannels = visibleIndices.map { runtimeChannels[it] }
 
-            val nowUnix = System.currentTimeMillis() / 1000
+            val nowUnix = StationClock.nowUnix()
             val startDate = io.github.madmax3553.staticgroot.schedule.LocalDays.broadcastDate(nowUnix, stationZone)
             val cacheValid = snapshot.generation == setup.generation && snapshot.library.setupVersion == setup.version
 
@@ -642,7 +645,7 @@ class MainActivity : Activity() {
                 snapshot.copy(
                     generation = setup.generation,
                     timeZone = stationZone.id,
-                    savedAtEpochSeconds = System.currentTimeMillis() / 1000,
+                    savedAtEpochSeconds = StationClock.nowUnix(),
                     lastChannelId = AppSession.lastChannelId,
                     channels = finalChannels.map { it.definition },
                     publishedDays = prunedPublished,

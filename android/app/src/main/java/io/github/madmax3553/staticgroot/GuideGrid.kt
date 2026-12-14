@@ -12,6 +12,7 @@ import android.os.SystemClock
 import io.github.madmax3553.staticgroot.channels.ChannelRuntime
 import io.github.madmax3553.staticgroot.channels.displayTitle
 import io.github.madmax3553.staticgroot.schedule.ChannelSchedule
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +22,7 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
     private val tune: (ChannelRuntime) -> Unit, private val openSettings: () -> Unit) : View(context) {
     var channels: List<ChannelRuntime> = emptyList()
     var schedules: Map<Int, ChannelSchedule> = emptyMap()
-    var windowStart = System.currentTimeMillis() / 1000 / 1800 * 1800
+    var windowStart = StationClock.nowUnix() / 1800 * 1800
     private var index = 0
     private var firstRow = 0
     private var slotOffset = 0
@@ -153,8 +154,8 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
                 30f * scale, Color.GRAY, accent)
             return
         }
-        text(canvas, if (slotOffset < 0) "CATCH-UP" else "CHANNEL", 20f * scale, header * .66f,
-            22f * scale, if (slotOffset < 0) GrootBrand.CYAN else Color.GRAY, accent)
+        text(canvas, if (slotOffset < 0) "CATCH-UP" else time.format(Date(StationClock.nowMs())), 20f * scale, header * .66f,
+            22f * scale, GrootBrand.CYAN, accent)
         for (slot in 0..3) {
             text(canvas, time.format(Date((from + slot * 1800) * 1000)),
                 column + programWidth * slot / 4 + 20 * scale, header * .66f,
@@ -199,7 +200,7 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
             }
         }
         canvas.restore()
-        val now = System.currentTimeMillis() / 1000
+        val now = StationClock.nowUnix()
         if (now in from..to) {
             paint.color = GrootBrand.CYAN
             val x = column + (now - from) / 7200f * programWidth

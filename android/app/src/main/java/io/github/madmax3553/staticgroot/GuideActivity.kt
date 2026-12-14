@@ -25,6 +25,7 @@ import androidx.media3.ui.PlayerView
 import io.github.madmax3553.staticgroot.channels.ChannelRuntime
 import io.github.madmax3553.staticgroot.channels.displayTitle
 import io.github.madmax3553.staticgroot.schedule.ChannelSchedule
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -140,7 +141,7 @@ class GuideActivity : Activity() {
             else { playback.tune(ch, force = true); showInfo() }
         }, { showSettings(focused?.id) })
         grid.displayTimeZone = displaySettings.displayTimeZone(AppSession.stationZone)
-        val nowInit = System.currentTimeMillis() / 1000
+        val nowInit = StationClock.nowUnix()
         schedules = AppSession.channels.mapNotNull { ch -> AppSession.scheduleFor(ch, nowInit)?.let { ch.id to it } }.toMap()
         grid.schedules = schedules
         grid.windowStart = nowInit / 1800 * 1800
@@ -234,7 +235,7 @@ class GuideActivity : Activity() {
     private fun rebuildSchedules() {
         if (rebuilding) return
         rebuilding = true
-        val now = System.currentTimeMillis() / 1000
+        val now = StationClock.nowUnix()
         val channels = AppSession.channels.sortedBy { it.number }
         schedulesWorker.execute {
             val built = channels.mapNotNull { ch -> AppSession.scheduleFor(ch, now)?.let { ch.id to it } }.toMap()
@@ -295,7 +296,7 @@ class GuideActivity : Activity() {
             section("\n" + (synopsis.take(180).let { value -> if (synopsis.length > 180) "$value…" else value }
                 .ifEmpty { "From your Jellyfin library. ${it.genres.joinToString(" / ")}" }) + "\n", Color.LTGRAY, .85f)
         }
-        val now = System.currentTimeMillis() / 1000
+        val now = StationClock.nowUnix()
         val block = scheduled?.nowPlaying
         val format = SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
             timeZone = displaySettings.displayTimeZone(AppSession.stationZone)
@@ -506,7 +507,7 @@ class GuideActivity : Activity() {
             val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
                 timeZone = displaySettings.displayTimeZone(AppSession.stationZone)
             }
-            val minutesLeft = ((programEnd - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
+            val minutesLeft = ((programEnd - StationClock.nowUnix()) / 60).coerceAtLeast(0)
             infoStack.addView(label("$minutesLeft MIN LEFT  •  ENDS ${clock.format(Date(programEnd * 1000))}",
                 15f, GrootBrand.CYAN, accent = true))
         }

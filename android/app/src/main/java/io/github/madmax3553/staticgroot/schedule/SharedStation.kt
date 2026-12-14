@@ -53,9 +53,13 @@ class CompanionSettings(context: Context) {
 @Serializable data class CatalogItem(val id: String, val title: String, val type: String, val seriesId: String?)
 @Serializable data class Catalog(val items: List<CatalogItem>, val libraryRevision: Int? = null)
 @Serializable private data class LibraryPost(val stamp: String, val itemCount: Int)
+/** The Schedule Service's time, the station zone's UTC offset, and the offset of each zone asked for. */
+@Serializable data class StationTime(val nowUnixMs: Long, val timeZone: String, val utcOffsetMinutes: Int,
+    val zones: Map<String, Int> = emptyMap())
 
-class SharedStation(val base: String, stationId: String) {
+class SharedStation(val base: String, val stationId: String) {
     private val http = HttpUrlJellyfinHttp()
+    private val quickHttp = HttpUrlJellyfinHttp(connectTimeoutMs = 4_000, readTimeoutMs = 4_000)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val headers = mapOf("Accept" to "application/json")
     private val root = "$base/v1/stations/$stationId"
@@ -67,6 +71,18 @@ class SharedStation(val base: String, stationId: String) {
     fun publishCatalog(items: List<MediaItem>) {
         http.post("$root/catalog", headers, json.encodeToString(Catalog.serializer(),
             Catalog(items.map { CatalogItem(it.id, it.title, it.type.raw, it.seriesId) }, libraryRevision)))
+    }
+
+    /**
+     * Reads the service's clock and sets the [StationClock] from it. Throws when the service
+     * cannot be reached. Short timeouts: this is also how the app finds out the service is down.
+     */
+    fun syncClock(zoneIds: Collection<String>): StationTime {
+        val sent = android.os.SystemClock.elapsedRealtime()
+        val time = json.decodeFromString(StationTime.serializer(),
+            quickHttp.get("$root/clock?zones=${zoneIds.joinToString(",")}", headers))
+        StationClock.apply(time, sent, android.os.SystemClock.elapsedRealtime())
+        return time
     }
 
     /** The service's view of the library. An older service has no such route and throws. */

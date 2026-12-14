@@ -133,6 +133,7 @@ object LibraryMaintenance {
 
     private fun poll(s: State) {
         val shared = AppSession.sharedStation ?: return
+        runCatching { shared.syncClock(io.github.madmax3553.staticgroot.NorthAmericaTimeZone.zoneIds) }
         val remoteSetup = runCatching { shared.currentSetup() }.getOrNull()
         if (remoteSetup != null && remoteSetup.version != s.meta.setupVersion) {
             Log.i(TAG, "LIBRARY server setup version changed ${s.meta.setupVersion} -> ${remoteSetup.version}; invalidating cached days")
@@ -414,6 +415,6 @@ object LibraryMaintenance {
         ))
     }
 
-    private fun nowSec() = System.currentTimeMillis() / 1000
+    private fun nowSec() = io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix()
     private fun iso(epochSeconds: Long): String = Instant.ofEpochSecond(epochSeconds).toString()
 }

@@ -3,6 +3,29 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (App: station clock and display zone)
+
+**Why.** One TV has time zone data from 2023 and gets the station's zone an hour wrong, and any TV's own clock can be off. The app read the TV's clock in about twenty places to decide what is on air and to print times.
+
+**Shipped.** Nothing installed. The code is on master; the version is still 0.1.39 (40) and will be bumped when the rest of the app work lands.
+
+**Changed.**
+- New `StationClock`: the Schedule Service's time, held against the TV's uptime counter, so changing the TV's clock or zone does not move it. It is set at launch and re-read on every 15-minute maintenance pass. Half the request's round trip is added to the service's time.
+- Everything that decides what is on air or prints a time now reads the station clock: the guide's schedules and now-line, tuning, catch-up, the information panel, channel filtering and the library checks. Durations measured for logs and stall detection still use the TV's clock, where only a difference matters.
+- The station zone, and each zone in the time zone picker, is a fixed UTC offset supplied by the service, so a TV with old zone data shows the right hour. The offsets are refreshed with the clock, so a seasonal change is picked up within 15 minutes.
+- The time zone picker's first choice is now "Station time". It only changes the times a TV shows, never what is on air.
+- The guide's header shows station time where it used to say CHANNEL.
+- With no sync (Standalone Mode, or a service that was never reached) the clock and the zones fall back to the TV's own, as before.
+
+**Verified.** The app builds. Not run on a TV.
+
+**Half-done.**
+- Nothing yet stops a TV building days itself, and there is no offline screen: an unreachable service still falls back to a local schedule.
+- The app still filters channels itself when the service is on, which drops the in-season HOLIDAZE channel from its guide (see next entry's work).
+- The catch-up and bumper countdowns use the TV's uptime counter and were left alone.
+
+**Next.** Take the channel list from the service, stop building days on TVs, the offline screen.
+
 ## 2026-12-13 (Schedule service redeployed, both on-air weeks rebuilt)
 
 **Shipped.** The schedule service from commit `96bc0cf` is running on the household server, deployed by the owner with a compose file kept on that server. `POST /build-week` with an empty body rebuilt the weeks of 2026-12-07 and 2026-12-14 in 11.2 s. No APK was installed: the TVs are still on 0.1.39 (40).

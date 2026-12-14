@@ -2,12 +2,16 @@ package io.github.madmax3553.staticgroot
 
 import android.content.Context
 import android.provider.Settings
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import java.time.ZoneId
 import java.util.TimeZone
 
-/** North American time zones for the guide clock. Auto reads the device zone (including Fire OS notifiedTimeZone). */
+/**
+ * The Display Zone: which zone this TV shows times in. It never changes what is on air. With the
+ * Schedule Service on, the first choice is station time. In Standalone Mode it is the TV's own zone.
+ */
 enum class NorthAmericaTimeZone(val id: String, val label: String, val zoneId: String?) {
-    AUTO("auto", "Auto (Device local time)", null),
+    AUTO("auto", "Station time", null),
     PACIFIC("pacific", "Pacific Time (PT)", "America/Vancouver"),
     MOUNTAIN("mountain", "Mountain Time (MT)", "America/Edmonton"),
     CENTRAL("central", "Central Time (CT)", "America/Chicago"),
@@ -16,8 +20,8 @@ enum class NorthAmericaTimeZone(val id: String, val label: String, val zoneId: S
     NEWFOUNDLAND("newfoundland", "Newfoundland Time (NT)", "America/St_Johns");
 
     fun resolve(context: Context, stationZone: ZoneId): ZoneId {
-        if (zoneId != null) return ZoneId.of(zoneId)
-        return deviceZoneId(context, stationZone)
+        if (zoneId != null) return StationClock.zone(zoneId)
+        return if (StationClock.synced) stationZone else deviceZoneId(context, stationZone)
     }
 
     companion object {
@@ -25,6 +29,9 @@ enum class NorthAmericaTimeZone(val id: String, val label: String, val zoneId: S
         private val ATZ_REGEX = Regex(""""updatedTimeZone"\s*:\s*"([^"]+)"""")
 
         fun fromId(id: String?): NorthAmericaTimeZone = entries.firstOrNull { it.id == id } ?: AUTO
+
+        /** Every named zone, for asking the Schedule Service what each one's offset is today. */
+        val zoneIds: List<String> get() = entries.mapNotNull { it.zoneId }
 
         /**
          * Reads the device's local timezone. On Amazon Fire OS, `persist.sys.timezone` (read by

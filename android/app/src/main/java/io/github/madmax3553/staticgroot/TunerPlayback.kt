@@ -127,7 +127,7 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
     /** Catch-Up / Binge Mode: plays [item] from 0:00 outside linear time and auto-advances episodes. */
     fun playCatchUp(target: ChannelRuntime, item: io.github.madmax3553.staticgroot.channels.MediaItem) {
         if (!active || released) return
-        val now = System.currentTimeMillis() / 1000
+        val now = io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix()
         generation++
         paused = false
         catchUpMode = true
@@ -241,7 +241,7 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
 
     fun tune(target: ChannelRuntime, force: Boolean = false) {
         if (!active || released) return
-        val now = System.currentTimeMillis() / 1000
+        val now = io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix()
         val schedule = AppSession.scheduleFor(target, now)
         val program = schedule?.nowPlaying
         if (!force && !catchUpMode && channel?.id == target.id && entry?.block == program?.block &&
@@ -403,7 +403,7 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
         entry = next
         changed()
         val elapsed = io.github.madmax3553.staticgroot.schedule.ProgramBoundary.elapsedInBreak(
-            next.block, System.currentTimeMillis() / 1000)
+            next.block, io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix())
         resolve(entry!!, elapsed, generation)
     }
 
@@ -442,7 +442,7 @@ class TunerPlayback(context: Context, private val statusSink: (String, Boolean) 
                     // A transcode that cannot start is a server capacity problem (measured: a 4K
                     // remux at 0.45x real time). Try the file itself once before giving up.
                     Log.i("StaticGroot", "VIDEO transcode did not start, retrying as direct play")
-                    val now = System.currentTimeMillis() / 1000
+                    val now = io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix()
                     generation++
                     resolve(stalled, (now - stalled.startUnix).coerceAtLeast(0), generation)
                     handler.postDelayed(this, 1000)

@@ -234,7 +234,7 @@ class LibraryPipeline(private val ctx: Context) {
         var setupVersion = 0
         if (shared != null) {
             val setup = shared.setup(config.channels, stationZone.id)
-            stationZone = ZoneId.of(setup.timeZone)
+            stationZone = io.github.madmax3553.staticgroot.schedule.StationClock.zone(setup.timeZone)
             setupVersion = setup.version
             config = config.copy(channels = setup.channels
                 .filter { it.enabled && it.id < DYNAMIC_CHANNEL_ID_BASE }.map { it.definition })
@@ -244,7 +244,7 @@ class LibraryPipeline(private val ctx: Context) {
         val memberships = ChannelMemberships.parse(
             ctx.assets.open("channels-memberships.json").bufferedReader().use { it.readText() },
         )
-        val clock = FilterClock(System.currentTimeMillis() / 1000, stationZone)
+        val clock = FilterClock(io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix(), stationZone)
         val static = ChannelPools.buildAll(config, items, enrichment = enrichment, memberships = memberships, clock = clock)
         val channels = buildLineup(config, static, items, shared, stationZone, clock, disabled, serverGenerated)
         return Built(channels, setupVersion, stationZone)
