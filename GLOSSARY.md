@@ -60,6 +60,28 @@ _Avoid_: Holiday channel, exclusive channel
 A station break between programs that carries commercial clips and server-authored promotional cards (such as recurring **Strip** times, next week's highlights, or **Lifecycle Feed** notices).
 _Avoid_: Intermission, ad slot
 
+### Station
+
+**Schedule Service**:
+The household server that builds every **Broadcast Week** from the media library and publishes it, so every TV airs the same schedule.
+_Avoid_: Helper, companion, shared schedule service
+
+**Station Clock**:
+The current time as the **Schedule Service** reports it, which every TV uses to decide what is on air instead of its own clock.
+_Avoid_: Device time, system time
+
+**Standalone Mode**:
+A single TV building its own schedule with no **Schedule Service**, chosen in Settings.
+_Avoid_: Fallback mode, offline mode
+
+**Offline Screen**:
+What a TV shows when it cannot reach the **Schedule Service**; OFF AIR stays the word for one channel with nothing scheduled.
+_Avoid_: Off-air screen, error screen
+
+**Digest**:
+The weekly email of highlights for the coming **Broadcast Week**.
+_Avoid_: Newsletter
+
 ### External Lifecycle & Playback
 
 **Lifecycle Feed**:

@@ -3,6 +3,30 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (The schedule service builds everything; station clock endpoint)
+
+**Why.** TVs filled any missing day themselves, with a simpler scheduler and their own time zone data, and the first to publish a day locked it. One TV has time zone data from 2023 that is an hour off for the station's zone, and three days in a saved week started an hour late in the pattern that would produce. The decision and the alternatives are in `docs/adr/0001-schedule-service-is-the-only-builder.md`.
+
+**Shipped.** Nothing deployed. The service code is on master and has not been run against a real Jellyfin or on the household server.
+
+**Changed.**
+- `server/schedule-service.cjs`: a day or a regeneration proposed by a TV is refused with 403, and a TV can no longer create or extend the channel setup. Older apps get the saved setup back from the endpoints they still call.
+- The service builds the current week at start and every hour if it is missing, and next week from Thursday 08:00 station time. Before, it only built next week, on Thursdays.
+- A week is built from where the week before it ended, recorded per week under `weeks/`, so a rebuild reproduces the week instead of starting from cursors the first build already advanced.
+- The channel list is replaced by each build. A changed list starts a new generation, and every week that should be on air is rebuilt into it, so nothing goes off air halfway through a week.
+- The scheduler's 30-day film history is now stored and carried from week to week. Days and week records older than 30 days are deleted.
+- New `GET /clock`: the service's time, the station zone's UTC offset, and the offset of any zone asked for. The app will use it in place of the TV's clock and time zone data.
+
+**Verified.** On this machine, against a scratch data folder seeded like the household station (12 channels with 3 generated, generation 5, no week records) and the test library: asking to rebuild the current week rebuilt both on-air weeks into generation 6 with the 11 new channels, 154 channel-days over 14 dates; week two started exactly where week one ended; rebuilding week two reproduced it byte for byte; all 210 films aired over the two weeks; a switched-off channel stayed off. Over HTTP on a spare port: the old-app calls, the 403s, `/clock`, the web guide and the digest all answered as described.
+
+**Half-done.**
+- Not tested: `fetchJellyfinLibrary` against the real server, the hourly check, and the app (0.1.39) against this service. The app's own day-building will now be refused, which it logs and skips.
+- The week records start with this change, so the first rebuild on the household server starts from the latest cursors, not from where that week began. Every series skips ahead once. Later rebuilds do not.
+- Over two test weeks the most-aired film aired 30 times against a median of 4: the short titles that fit the last slot of the day, and the five holiday films.
+- This machine's Node bundles time zone data from early 2026 and still puts America/Edmonton at UTC-7, so local test builds were run in America/Regina. The household server reports UTC-6 for Edmonton.
+
+**Next.** Redeploy the schedule service with `JELLYFIN_URL` and `JELLYFIN_API_KEY` set, rebuild with `POST /build-week`, and check the channel list and day starts. Then the app: station clock and display zone, the offline screen, no day-building when the service is on.
+
 ## 2026-12-13 (Channel lineup v40: AFTER DARK, no exclusive rules, empty membership file)
 
 **Why.** A review of the upstream Android app turned up a bug in our own data: the membership file was never migrated when the lineup went from v38 to v39, so five channel ids meant a different channel and seven pointed at nothing. Measured against a test library of 2,614 items, the stale file put five crime films on TOONS, and 68 items (30 films, 3 series) were on no channel at all.

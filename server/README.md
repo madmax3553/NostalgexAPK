@@ -1,8 +1,9 @@
-# StaticGroot shared schedule service
+# StaticGroot Schedule Service
 
-A standalone companion for Jellyfin, not a Jellyfin plugin. Jellyfin still serves
-the media. This service stores channel setup, full published day manifests and
-the last tuned channel for each Jellyfin server/user combination.
+A standalone service that runs beside Jellyfin, not a Jellyfin plugin. Jellyfin still
+serves the media. This service reads the library from Jellyfin, builds every Broadcast
+Week, and publishes the channel setup, the days, the station clock and the last tuned
+channel for each Jellyfin server/user combination. See `docs/adr/0001`.
 
 ## Start with Docker
 
@@ -70,40 +71,43 @@ service only tells the TVs when one of them has seen a change, so they do not dr
   `/library`. A new stamp raises the revision. The same stamp leaves it alone.
 - Each TV reads `/library` every 15 minutes. A different stamp from the service means
   another TV saw a change, so this TV checks Jellyfin and reloads if it finds one.
-- Publishing a new day sends `libraryRevision`. If it is lower than the service's, the
-  service answers 409 `Library changed; refresh before publishing`, and the TV reloads
-  and tries again. A TV with an old library cannot lock in a new day. Days that are
-  already published are returned as before, whatever revision the request carries.
-- Clients that send no `libraryRevision` (older apps) are accepted unchanged, and an
-  older service without `/library` makes the app carry on without it.
-- Published days never change. Titles on them follow the library, because a block stores
+- TVs do not publish days, so the revision no longer gates publishing. It only tells
+  TVs when to reload.
+- A published day changes only when its week is rebuilt. Titles on them follow the library, because a block stores
   only an item id and the title is looked up when the guide reads it.
 
-## Force regeneration
+## Building and rebuilding weeks
 
-Settings > Force regenerate schedules rebuilds today and the following two days,
-including a library reload. The app sends the complete replacement to the service,
-which validates it in a new generation directory before atomically changing the
-active generation. Previous generation files are retained. A failed replacement
-does not change the active station. Other TVs must restart after regeneration.
-Regeneration is the explicit exception to the published-time guarantee: the
-confirmation dialog warns that advertised times will change.
+The service builds weeks by itself when `JELLYFIN_URL` and `JELLYFIN_API_KEY` are set
+(`JELLYFIN_USER` picks the user, otherwise the first one). At start and every hour it
+builds the current Broadcast Week if it is missing, and next week from Thursday 08:00
+station time. The station time zone is `STATION_TIMEZONE`, else the saved one, else
+`America/Edmonton`.
 
-Movie rotation uses balanced rounds to fill the day, introducing additional
-showings only when required. Movies with alternatives do not repeat consecutively.
+`POST /v1/stations/{station}/build-week` rebuilds on request. With an empty body it
+rebuilds every week that should be on air. `{"week":"current"}`, `{"week":"next"}` or
+`{"weekStartDate":"YYYY-MM-DD"}` name one week.
+
+- A week is built from where the week before it ended (series positions and the last
+  30 days of film airings), so rebuilding a week reproduces it instead of skipping ahead.
+- The channel list is whatever the build produces. When it changes, the service starts a
+  new generation and rebuilds every week that should be on air, in order.
+- A channel switched off through `PUT /setup` stays off across rebuilds.
+- Days and week records older than 30 days are deleted.
+- A rebuild changes advertised times. TVs pick it up from the setup version.
+
+Films are picked least recently aired first across the whole station. A film with
+alternatives does not repeat back to back.
 A one-film channel inserts at least five minutes of station programming before replay,
 then aligns the next showing to the quarter-hour.
 
 ## Current boundaries
 
-- The service is a persistent publication authority. An Android client currently
-  computes candidate schedules; the service validates and locks the first one.
-  It does not yet scan Jellyfin or build schedules autonomously without a client.
-- The app keeps today and the two following days published while it runs. After each
-  03:00 rollover a TV builds and publishes the next day from its freshest library, so
-  the schedule extends itself. Beyond the horizon, shared mode shows no schedule rather
-  than silently making a different local one. A TV that is off for more than two days
-  still needs a launch to catch up. The first TV to publish a day wins; the others use it.
+- The service is the only builder of the schedule. A TV never builds or publishes a
+  day: a day proposed by a TV, and `POST /regenerate`, are refused with 403.
+- A station with no schedule yet answers 503 on `/setup` until the first build.
+- Apps older than 0.1.40 still try to build missing days and to add channels of their
+  own. The service refuses the first and ignores the second.
 - Last-channel updates are best effort. Failed updates are not queued offline.
 - Station definitions and enabled flags are shared. Display preferences (CRT,
   off-air visibility) remain local to each TV.
@@ -119,15 +123,16 @@ All requests require `Authorization: Bearer <service-key>`.
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/stations/{station}/setup` | Create setup if absent; otherwise read saved setup |
-| `GET /v1/stations/{station}/setup` | Read definitions, enabled flags, version and time zone |
+| `GET /v1/stations/{station}/setup` | Read definitions, enabled flags, version and time zone. 503 until the first build. `POST` reads it too, for older apps |
+| `GET /v1/stations/{station}/clock?zones=A,B` | The station clock: `{nowUnixMs, timeZone, utcOffsetMinutes, zones}`. `zones` gives the current UTC offset in minutes for each zone asked for |
+| `POST /v1/stations/{station}/build-week` | Build or rebuild weeks from Jellyfin (see above) |
 | `PUT /v1/stations/{station}/setup` | Update enabled flags using current version; stale version gets 409 |
-| `POST /v1/stations/{station}/setup/channels` | Append channels the client generated from its library (ids from 1,000,000). Append-only: existing ids are never changed |
-| `POST /v1/stations/{station}/days/{channel}/{YYYY-MM-DD}` | Publish complete blocks if absent; otherwise return published blocks |
+| `POST /v1/stations/{station}/setup/channels` | Kept for older apps. Adds nothing and returns the saved setup |
+| `POST /v1/stations/{station}/days/{channel}/{YYYY-MM-DD}` | Kept for older apps. Returns the day if it is built, otherwise 403 |
 | `GET /v1/stations/{station}/days/{channel}/{YYYY-MM-DD}` | Read a published day |
 | `POST /v1/stations/{station}/selection` | Store last channel |
 | `GET /v1/stations/{station}/selection` | Read last channel |
-| `POST /v1/stations/{station}/regenerate` | Atomically publish a complete replacement generation |
+| `POST /v1/stations/{station}/regenerate` | Refused with 403. Use `build-week` |
 | `GET /v1/stations/{station}/library` | Read the library revision `{revision, stamp, itemCount, updatedAt}` |
 | `POST /v1/stations/{station}/library` | Report the content stamp a TV loaded from Jellyfin. A new stamp raises the revision; the same stamp changes nothing |
 | `POST /v1/stations/{station}/catalog` | Upload the item to series map used by the overlap audit. With `libraryRevision` below the current one it is refused with 409 |

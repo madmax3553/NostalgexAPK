@@ -82,6 +82,13 @@ function localDateTimeUnix(dateStr, hour, timeZone) {
   return guess;
 }
 
+/** Minutes east of UTC for timeZone at that instant (negative in the Americas). */
+function utcOffsetMinutes(unixSeconds, timeZone) {
+  const p = zonedParts(unixSeconds, timeZone);
+  const localAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000;
+  return Math.round((localAsUtc - unixSeconds) / 60);
+}
+
 function addDays(dateStr, delta) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
@@ -1213,4 +1220,5 @@ module.exports = {
   localDateTimeUnix,
   addDays,
   zonedParts,
+  utcOffsetMinutes,
 };

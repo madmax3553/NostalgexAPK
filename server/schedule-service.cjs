@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// StaticGroot companion: immutable day manifests and shared channel setup.
-// Clients propose schedules; the first valid publication wins atomically.
+// StaticGroot Schedule Service: builds every Broadcast Week from Jellyfin and publishes it.
+// TVs read the channel setup, the days and the station clock from here. They never build a day.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,11 +10,22 @@ const { FailureLog } = require('./failure-log.cjs');
 const {
   fetchJellyfinLibrary,
   buildBroadcastWeek,
-  nextMondayDate,
   currentMondayDate,
-  zonedParts,
+  localDateTimeUnix,
+  addDays,
+  utcOffsetMinutes,
 } = require('./weekly-scheduler.cjs');
 const { buildDigest, renderWebGuide } = require('./web-guide.cjs');
+
+const HISTORY_DAYS = 30;
+const DAY_FILE = /^\d+_(\d{4}-\d{2}-\d{2})\.json$/;
+const TV_BUILD_REFUSED = 'Days are built by the schedule service, not by TVs';
+
+function refuse(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
 
 class StationStore {
   constructor(directory) {
@@ -28,27 +39,10 @@ class StationStore {
     return dir;
   }
   read(file) { return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null; }
-  writeNew(file, value) {
-    // Synchronous operation in this single-process server; rename publishes a complete file.
-    if (fs.existsSync(file)) {
-      const existing = this.read(file);
-      if (!Array.isArray(existing?.blocks) || existing.blocks.length > 0) return existing;
-    }
-    const tmp = `${file}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
-    fs.renameSync(tmp, file);
-    return value;
-  }
-  setup(station, proposal) {
-    const file = path.join(this.stationPath(station), 'setup.json');
-    const saved = this.read(file);
+  setup(station) {
+    const saved = this.read(path.join(this.stationPath(station), 'setup.json'));
     if (saved) return saved;
-    if (!proposal || !Array.isArray(proposal.channels) || !proposal.timeZone) throw new Error('Setup required');
-    new Intl.DateTimeFormat('en', { timeZone: proposal.timeZone });
-    const ids = proposal.channels.map(c => c.id);
-    if (ids.length > 1000 || ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length)
-      throw new Error('Invalid channels');
-    return this.writeNew(file, { version: 1, timeZone: proposal.timeZone, channels: proposal.channels });
+    throw refuse('Schedule not built yet', 503);
   }
   updateSetup(station, proposal) {
     const saved = this.setup(station);
@@ -63,30 +57,10 @@ class StationStore {
     fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file);
     return value;
   }
-  // Appends channels the client generated from its library (franchise, genre and seasonal
-  // channels). Append-only: ids already present are left alone, so a second device or a later
-  // launch cannot rewrite a channel other devices already publish days for. Generated ids live
-  // at or above 1,000,000, which keeps this endpoint away from the static channels.
-  addChannels(station, proposal) {
-    const saved = this.setup(station);
-    const list = proposal && proposal.channels;
-    if (!Array.isArray(list) || list.length > 200) throw new Error('Invalid channels');
-    const have = new Set(saved.channels.map(c => c.id));
-    const fresh = [];
-    for (const c of list) {
-      if (!c || !Number.isSafeInteger(c.id) || c.id < 1000000 || c.id >= 2147483647 ||
-          typeof c.name !== 'string' || c.name.length < 1 || c.name.length > 80 ||
-          !c.definition || typeof c.definition !== 'object' || c.definition.id !== c.id)
-        throw new Error('Invalid channel');
-      if (!have.has(c.id) && !fresh.some(f => f.id === c.id)) fresh.push({ id: c.id, name: c.name, enabled: true, definition: c.definition });
-    }
-    if (saved.channels.length + fresh.length > 1000) throw new Error('Too many channels');
-    if (fresh.length === 0) return saved;
-    const value = { ...saved, version: saved.version + 1, channels: [...saved.channels, ...fresh] };
-    const file = path.join(this.stationPath(station), 'setup.json');
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file);
-    return value;
+  // Older apps post channels they derived from their own library. The service owns the channel
+  // list now, so nothing is added and the saved setup is what they get back.
+  addChannels(station) {
+    return this.setup(station);
   }
   // The library revision lets TVs agree on when to reload from Jellyfin. The stamp is a content
   // hash each TV computes from its own load. Same stamp: nothing changed. Different stamp: the
@@ -108,73 +82,16 @@ class StationStore {
     fs.renameSync(tmp, file);
     return value;
   }
+  activeDir(station, setup = this.setup(station)) {
+    return setup.generation ? path.join(this.stationPath(station), `generation-${setup.generation}`) : this.stationPath(station);
+  }
   day(station, channelId, dayKey, proposal) {
     if (!Number.isSafeInteger(channelId) || channelId < 1 || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey))
       throw new Error('Invalid channel or day');
-    const setup = this.setup(station);
-    const dir = setup.generation ? path.join(this.stationPath(station), `generation-${setup.generation}`) : this.stationPath(station);
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${channelId}_${dayKey}.json`);
-    const saved = this.read(file);
+    const saved = this.read(path.join(this.activeDir(station), `${channelId}_${dayKey}.json`));
     if (saved && Array.isArray(saved.blocks) && saved.blocks.length > 0) return saved;
-    if (!proposal) return saved;
-    if (proposal.generation !== undefined && proposal.generation !== (setup.generation || 0)) {
-      const error = new Error('Schedule regenerated; restart to reload'); error.status = 409; throw error;
-    }
-    // A TV that has not seen the latest library must not lock in a new day. Clients that do not
-    // send libraryRevision (older apps) are accepted as before.
-    if (proposal.libraryRevision !== undefined && proposal.libraryRevision !== null &&
-        (!Number.isSafeInteger(proposal.libraryRevision) || proposal.libraryRevision < this.library(station).revision)) {
-      const error = new Error('Library changed; refresh before publishing'); error.status = 409; throw error;
-    }
-    if (!setup.channels.some(c => c.id === channelId)) throw new Error('Unknown channel');
-    const blocks = proposal.blocks;
-    if (!Array.isArray(blocks) || blocks.length > 10000) throw new Error('Invalid blocks');
-    let previousEnd = null;
-    let lastMovie = null;
-    let lastMovieEnd = null;
-    for (const b of blocks) {
-      if (typeof b.itemId !== 'string' || !Number.isSafeInteger(b.startUnix) || !Number.isSafeInteger(b.endUnix) ||
-          b.endUnix <= b.startUnix || !Number.isSafeInteger(b.mediaOffsetSeconds) || b.mediaOffsetSeconds < 0 ||
-          typeof b.isBumper !== 'boolean' || typeof b.isMidBreak !== 'boolean' ||
-          (previousEnd !== null && b.startUnix !== previousEnd)) throw new Error('Invalid program timing');
-      if (!b.isBumper && b.mediaOffsetSeconds === 0 && b.movieIdentity) {
-        if (lastMovie === b.movieIdentity && b.startUnix - lastMovieEnd < 300)
-          throw new Error('Movie repeated back-to-back');
-        lastMovie = b.movieIdentity;
-        lastMovieEnd = b.endUnix;
-      } else if (!b.isBumper && b.movieIdentity === lastMovie) {
-        lastMovieEnd = b.endUnix;
-      }
-      previousEnd = b.endUnix;
-    }
-    const value = { schemaVersion: 1, channelId, dayKey, publishedAt: Date.now(), blocks };
-    return this.writeNew(file, value);
-  }
-  regenerate(station, proposal) {
-    const setup = this.setup(station);
-    if (proposal.generation !== (setup.generation || 0)) { const e = new Error('Generation conflict'); e.status = 409; throw e; }
-    if (!Array.isArray(proposal.days) || proposal.days.length > 3000) throw new Error('Invalid days');
-    const generation = (setup.generation || 0) + 1;
-    const stationDir = this.stationPath(station);
-    const dir = path.join(stationDir, `generation-${generation}`);
-    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true });
-    fs.mkdirSync(dir);
-    // Validate all proposals in an isolated store before changing the active pointer.
-    const scratch = fs.mkdtempSync(path.join(stationDir, 'validate-'));
-    try {
-      const validator = new StationStore(scratch);
-      validator.setup(station, setup);
-      for (const day of proposal.days) {
-        const checked = validator.day(station, day.channelId, day.dayKey, { blocks: day.blocks });
-        fs.writeFileSync(path.join(dir, `${day.channelId}_${day.dayKey}.json`), JSON.stringify(checked), { mode: 0o600 });
-      }
-      const updated = { ...setup, generation };
-      const file = path.join(stationDir, 'setup.json');
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(updated), { mode: 0o600 });
-      fs.renameSync(`${file}.tmp`, file);
-      return updated;
-    } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+    if (proposal) throw refuse(TV_BUILD_REFUSED, 403);
+    return saved;
   }
   lifecycle(station) {
     return this.read(path.join(this.stationPath(station), 'lifecycle.json')) ||
@@ -195,40 +112,59 @@ class StationStore {
     fs.renameSync(tmp, file);
     return value;
   }
-  publishServerWeek(station, { week, items, commercials, timeZone, replaceSetup = false }) {
+  weekState(station, weekStartDate) {
+    return this.read(path.join(this.stationPath(station), 'weeks', `${weekStartDate}.json`));
+  }
+  // What a week is built from: where the week before it left off. Rebuilding a week starts from
+  // the same place it started the first time, so no series skips episodes.
+  weekStartState(station, weekStartDate) {
+    const before = this.weekState(station, addDays(weekStartDate, -7));
+    if (before?.end) return before.end;
+    const own = this.weekState(station, weekStartDate);
+    if (own?.start) return own.start;
+    return { cursors: this.read(path.join(this.stationPath(station), 'cursors.json')) || {}, filmHistory: {} };
+  }
+  weekBuilt(station, weekStartDate) {
+    const setup = this.read(path.join(this.stationPath(station), 'setup.json'));
+    if (!setup) return false;
+    const dir = this.activeDir(station, setup);
+    return fs.existsSync(dir) && fs.readdirSync(dir).some((n) => DAY_FILE.exec(n)?.[1] === weekStartDate);
+  }
+  publishServerWeek(station, { week, start, items, commercials, timeZone }) {
     const stationDir = this.stationPath(station);
     const setupFile = path.join(stationDir, 'setup.json');
     const existingSetup = this.read(setupFile);
-    const channels = week.channels.map((def) => ({ id: def.id, name: def.name, enabled: true, definition: def }));
+    // The built week is the channel list. A channel someone switched off stays off.
+    const switchedOff = new Set((existingSetup?.channels || []).filter((c) => c.enabled === false).map((c) => c.id));
+    const channels = week.channels.map((def) => ({ id: def.id, name: def.name, enabled: !switchedOff.has(def.id), definition: def }));
     const sameLineup = existingSetup &&
       existingSetup.channels.length === channels.length &&
       existingSetup.channels.every((c, i) => c.id === channels[i].id);
-    const bumpGen = !existingSetup || (replaceSetup && !sameLineup);
-    const generation = (existingSetup?.generation || 0) + (bumpGen ? 1 : 0);
+    const generation = (existingSetup?.generation || 0) + (sameLineup ? 0 : 1);
     const nextSetup = {
       version: (existingSetup?.version || 0) + 1,
       timeZone: timeZone || existingSetup?.timeZone || 'America/Edmonton',
-      channels: (replaceSetup || !existingSetup) ? channels : existingSetup.channels,
+      channels,
       generation,
     };
-    const dir = generation ? path.join(stationDir, `generation-${generation}`) : stationDir;
+    const writeJson = (file, val) => {
+      const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(val), { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    };
+    const dir = this.activeDir(station, nextSetup);
     fs.mkdirSync(dir, { recursive: true });
     for (const d of week.days) {
-      const value = { schemaVersion: 1, channelId: d.channelId, dayKey: d.dayKey, publishedAt: Date.now(), blocks: d.blocks };
-      const f = path.join(dir, `${d.channelId}_${d.dayKey}.json`);
-      const tmp = `${f}.${crypto.randomUUID()}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
-      fs.renameSync(tmp, f);
+      writeJson(path.join(dir, `${d.channelId}_${d.dayKey}.json`),
+        { schemaVersion: 1, channelId: d.channelId, dayKey: d.dayKey, publishedAt: Date.now(), blocks: d.blocks });
     }
-    const writeJson = (name, val) => {
-      const f = path.join(stationDir, name);
-      const tmp = `${f}.${crypto.randomUUID()}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(val), { mode: 0o600 });
-      fs.renameSync(tmp, f);
-    };
-    writeJson('setup.json', nextSetup);
-    writeJson('cursors.json', week.cursors);
-    writeJson('week-meta.json', {
+    const end = { cursors: week.cursors, filmHistory: week.filmHistory };
+    fs.mkdirSync(path.join(stationDir, 'weeks'), { recursive: true });
+    writeJson(path.join(stationDir, 'weeks', `${week.weekStartDate}.json`),
+      { weekStartDate: week.weekStartDate, builtAt: new Date().toISOString(), start, end });
+    writeJson(setupFile, nextSetup);
+    writeJson(path.join(stationDir, 'cursors.json'), week.cursors);
+    writeJson(path.join(stationDir, 'week-meta.json'), {
       weekStartDate: week.weekStartDate,
       weekDates: week.weekDates,
       timeZone: nextSetup.timeZone,
@@ -240,9 +176,37 @@ class StationStore {
     });
     const catalogMap = {};
     for (const it of items) catalogMap[it.id] = it;
-    writeJson('catalog.json', catalogMap);
-    writeJson('catalog-full.json', { items, commercials, updatedAt: Date.now() });
-    return { setup: nextSetup, weekStartDate: week.weekStartDate, daysPublished: week.days.length, stats: week.stats };
+    writeJson(path.join(stationDir, 'catalog.json'), catalogMap);
+    writeJson(path.join(stationDir, 'catalog-full.json'), { items, commercials, updatedAt: Date.now() });
+    this.pruneHistory(station, week.weekStartDate);
+    return {
+      setup: nextSetup, weekStartDate: week.weekStartDate, daysPublished: week.days.length, stats: week.stats,
+      generationChanged: !sameLineup,
+    };
+  }
+  // Keeps a month: days and week records older than that go, in every generation.
+  pruneHistory(station, weekStartDate) {
+    const stationDir = this.stationPath(station);
+    const cutoff = addDays(weekStartDate, -HISTORY_DAYS);
+    const pruneDays = (dir) => {
+      for (const name of fs.readdirSync(dir)) {
+        const dayKey = DAY_FILE.exec(name)?.[1];
+        if (dayKey && dayKey < cutoff) fs.rmSync(path.join(dir, name));
+      }
+    };
+    pruneDays(stationDir);
+    const active = path.basename(this.activeDir(station));
+    for (const name of fs.readdirSync(stationDir)) {
+      if (!/^generation-\d+$/.test(name)) continue;
+      const dir = path.join(stationDir, name);
+      pruneDays(dir);
+      if (name !== active && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    }
+    const weeksDir = path.join(stationDir, 'weeks');
+    for (const name of fs.existsSync(weeksDir) ? fs.readdirSync(weeksDir) : []) {
+      const start = /^(\d{4}-\d{2}-\d{2})\.json$/.exec(name)?.[1];
+      if (start && start < addDays(cutoff, -7)) fs.rmSync(path.join(weeksDir, name));
+    }
   }
   richCatalog(station) {
     const full = this.read(path.join(this.stationPath(station), 'catalog-full.json'));
@@ -256,17 +220,78 @@ class StationStore {
   activeDays(station) {
     const setup = this.read(path.join(this.stationPath(station), 'setup.json'));
     if (!setup) return [];
-    const dir = setup.generation ? path.join(this.stationPath(station), `generation-${setup.generation}`) : this.stationPath(station);
+    const dir = this.activeDir(station, setup);
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir)
-      .filter((n) => /^\d+_\d{4}-\d{2}-\d{2}\.json$/.test(n))
+      .filter((n) => DAY_FILE.test(n))
       .map((n) => this.read(path.join(dir, n)))
       .filter(Boolean);
   }
   firstStationId() {
     if (!fs.existsSync(this.directory)) return null;
-    return fs.readdirSync(this.directory).find((n) => /^[a-f0-9]{64}$/.test(n)) || null;
+    return fs.readdirSync(this.directory)
+      .find((n) => /^[a-f0-9]{64}$/.test(n) && fs.existsSync(path.join(this.directory, n, 'setup.json'))) || null;
   }
+}
+
+function stationZone(store, station) {
+  const saved = station ? store.read(path.join(store.stationPath(station), 'setup.json')) : null;
+  return process.env.STATION_TIMEZONE || saved?.timeZone || 'America/Edmonton';
+}
+
+/** The weeks that should exist now: this one, and next week from Thursday 08:00 station time. */
+function dueWeeks(nowUnix, timeZone) {
+  const current = currentMondayDate(nowUnix, timeZone);
+  const nextDueAt = localDateTimeUnix(addDays(current, 3), 8, timeZone);
+  return nowUnix >= nextDueAt ? [current, addDays(current, 7)] : [current];
+}
+
+/**
+ * Builds and publishes the given weeks in order, each from where the week before it ended.
+ * A changed channel list starts a new generation with no days in it, so every week that
+ * should be on air is then built again, in order.
+ */
+function buildWeeks(store, station, { lib, timeZone, weekStartDates, nowUnix = Math.floor(Date.now() / 1000) }) {
+  let targets = [...new Set(weekStartDates)].sort();
+  let results = [];
+  for (let pass = 0; pass < 2; pass++) {
+    results = [];
+    for (const weekStartDate of targets) {
+      const start = store.weekStartState(station, weekStartDate);
+      const week = buildBroadcastWeek({
+        items: lib.items, commercials: lib.commercials, shorts: lib.shorts || [], weekStartDate, timeZone,
+        lifecycle: store.lifecycle(station), cursors: start.cursors, filmHistory: start.filmHistory,
+      });
+      results.push(store.publishServerWeek(station, {
+        week, start, items: [...lib.items, ...(lib.shorts || [])], commercials: lib.commercials, timeZone,
+      }));
+    }
+    const onAir = [...new Set([...targets, ...dueWeeks(nowUnix, timeZone)])].sort();
+    if (!results.some((r) => r.generationChanged) || onAir.length === targets.length) break;
+    targets = onAir;
+  }
+  return results;
+}
+
+let buildQueue = Promise.resolve();
+/** One build at a time: the hourly check and a requested build must not interleave. */
+function inTurn(job) {
+  const run = buildQueue.then(job, job);
+  buildQueue = run.catch(() => {});
+  return run;
+}
+
+/** Builds whatever should be on air and is not, from the Jellyfin named in the environment. */
+async function ensureSchedule(store, env = process.env) {
+  if (!env.JELLYFIN_URL || !env.JELLYFIN_API_KEY) return [];
+  const nowUnix = Math.floor(Date.now() / 1000);
+  const known = store.firstStationId();
+  if (known && dueWeeks(nowUnix, stationZone(store, known)).every((w) => store.weekBuilt(known, w))) return [];
+  const lib = await fetchJellyfinLibrary({ url: env.JELLYFIN_URL, apiKey: env.JELLYFIN_API_KEY, userName: env.JELLYFIN_USER });
+  const timeZone = stationZone(store, lib.stationId);
+  const missing = dueWeeks(nowUnix, timeZone).filter((w) => !store.weekBuilt(lib.stationId, w));
+  if (!missing.length) return [];
+  return buildWeeks(store, lib.stationId, { lib, timeZone, weekStartDates: missing, nowUnix });
 }
 
 function createServer({ directory, token } = {}) {
@@ -338,27 +363,36 @@ function createServer({ directory, token } = {}) {
         }
         return reply(200, digest);
       }
+      if (parts[3] === 'clock' && parts.length === 4 && req.method === 'GET') {
+        const nowUnix = Math.floor(Date.now() / 1000);
+        const timeZone = stationZone(store, station);
+        const zones = {};
+        for (const zone of (urlObj.searchParams.get('zones') || '').split(',').filter(Boolean).slice(0, 24)) {
+          try { zones[zone] = utcOffsetMinutes(nowUnix, zone); } catch { /* not a zone this server knows */ }
+        }
+        return reply(200, { nowUnixMs: Date.now(), timeZone, utcOffsetMinutes: utcOffsetMinutes(nowUnix, timeZone), zones });
+      }
       if (parts[3] === 'build-week' && parts.length === 4 && req.method === 'POST') {
-        const jfUrl = body?.jellyfinUrl || process.env.JELLYFIN_URL;
-        const jfKey = body?.jellyfinApiKey || process.env.JELLYFIN_API_KEY;
-        const jfUser = body?.jellyfinUser || process.env.JELLYFIN_USER;
-        const lib = await fetchJellyfinLibrary({ url: jfUrl, apiKey: jfKey, userName: jfUser });
-        const tz = body?.timeZone || store.read(path.join(store.stationPath(station), 'setup.json'))?.timeZone || 'America/Edmonton';
-        const nowSec = Math.floor(Date.now() / 1000);
-        const weekStartDate = body?.week === 'next'
-          ? nextMondayDate(nowSec, tz)
-          : (body?.weekStartDate || currentMondayDate(nowSec, tz));
-        const cursors = store.read(path.join(store.stationPath(station), 'cursors.json')) || {};
-        const lifecycle = store.lifecycle(station);
-        const week = buildBroadcastWeek({
-          items: lib.items, commercials: lib.commercials, shorts: lib.shorts || [], weekStartDate, timeZone: tz, lifecycle, cursors,
+        const timeZone = body?.timeZone || stationZone(store, station);
+        const nowUnix = Math.floor(Date.now() / 1000);
+        const current = currentMondayDate(nowUnix, timeZone);
+        if (body?.weekStartDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(body.weekStartDate)) throw new Error('Invalid weekStartDate');
+        const weekStartDates = body?.weekStartDate ? [body.weekStartDate]
+          : body?.week === 'next' ? [addDays(current, 7)]
+          : body?.week === 'current' ? [current]
+          : dueWeeks(nowUnix, timeZone);
+        const results = await inTurn(async () => {
+          const lib = await fetchJellyfinLibrary({
+            url: body?.jellyfinUrl || process.env.JELLYFIN_URL,
+            apiKey: body?.jellyfinApiKey || process.env.JELLYFIN_API_KEY,
+            userName: body?.jellyfinUser || process.env.JELLYFIN_USER,
+          });
+          return buildWeeks(store, station, { lib, timeZone, weekStartDates, nowUnix });
         });
-        const allItems = [...lib.items, ...(lib.shorts || [])];
-        const result = store.publishServerWeek(station, {
-          week, items: allItems, commercials: lib.commercials, timeZone: tz,
-          replaceSetup: Boolean(body?.replaceSetup),
+        return reply(200, {
+          ...results[results.length - 1],
+          weeks: results.map((r) => ({ weekStartDate: r.weekStartDate, daysPublished: r.daysPublished, stats: r.stats })),
         });
-        return reply(200, result);
       }
       if (parts[3] === 'catalog' && parts.length === 4 && req.method === 'GET') {
         const full = store.read(path.join(store.stationPath(station), 'catalog-full.json'));
@@ -405,7 +439,7 @@ function createServer({ directory, token } = {}) {
         }
       }
       if (parts[3] === 'regenerate' && parts.length === 4 && req.method === 'POST')
-        return reply(200, store.regenerate(station, body));
+        throw refuse(TV_BUILD_REFUSED, 403);
       if (parts[3] === 'selection' && parts.length === 4) {
         const file = path.join(store.stationPath(station), 'selection.json');
         if (req.method === 'GET') return reply(200, store.read(file) || { channelId: null });
@@ -417,10 +451,9 @@ function createServer({ directory, token } = {}) {
         }
       }
       if (parts[3] === 'setup' && parts[4] === 'channels' && parts.length === 5 && req.method === 'POST')
-        return reply(200, store.addChannels(station, body));
+        return reply(200, store.addChannels(station));
       if (parts[3] === 'setup' && parts.length === 4) {
-        if (req.method === 'POST') return reply(200, store.setup(station, body));
-        if (req.method === 'GET') return reply(200, store.setup(station));
+        if (req.method === 'POST' || req.method === 'GET') return reply(200, store.setup(station));
         if (req.method === 'PUT') return reply(200, store.updateSetup(station, body));
       }
       if (parts[3] === 'days' && parts.length === 6 && ['GET', 'POST'].includes(req.method)) {
@@ -432,37 +465,17 @@ function createServer({ directory, token } = {}) {
   });
 }
 
-module.exports = { StationStore, createServer };
+module.exports = { StationStore, createServer, buildWeeks, dueWeeks, ensureSchedule };
 if (require.main === module) {
   const token = process.env.STATICGROOT_REQUIRE_TOKEN === '1' ? process.env.STATICGROOT_TOKEN : undefined;
-  const server = createServer({ directory: process.env.STATICGROOT_DATA || '/data', token });
+  const directory = process.env.STATICGROOT_DATA || '/data';
+  const server = createServer({ directory, token });
   server.listen(Number(process.env.PORT || 8787), process.env.HOST || '0.0.0.0', () => console.log('StaticGroot schedules listening'));
-  // Autonomous Thursday weekly build for next Monday's Broadcast Week when Jellyfin credentials are configured.
-  if (process.env.JELLYFIN_URL && process.env.JELLYFIN_API_KEY) {
-    const store = new StationStore(process.env.STATICGROOT_DATA || '/data');
-    const tz = process.env.STATION_TIMEZONE || 'America/Edmonton';
-    const checkThursday = async () => {
-      try {
-        const now = Math.floor(Date.now() / 1000);
-        const p = zonedParts(now, tz);
-        if (p.weekday !== 'Thu' || p.hour < 8) return;
-        const targetMonday = nextMondayDate(now, tz);
-        const lib = await fetchJellyfinLibrary({
-          url: process.env.JELLYFIN_URL, apiKey: process.env.JELLYFIN_API_KEY, userName: process.env.JELLYFIN_USER,
-        });
-        const meta = store.read(path.join(store.stationPath(lib.stationId), 'week-meta.json'));
-        if (meta?.weekStartDate === targetMonday) return;
-        const cursors = store.read(path.join(store.stationPath(lib.stationId), 'cursors.json')) || {};
-        const lifecycle = store.lifecycle(lib.stationId);
-        const week = buildBroadcastWeek({
-          items: lib.items, commercials: lib.commercials, shorts: lib.shorts || [], weekStartDate: targetMonday, timeZone: tz, lifecycle, cursors,
-        });
-        store.publishServerWeek(lib.stationId, { week, items: [...lib.items, ...(lib.shorts || [])], commercials: lib.commercials, timeZone: tz, replaceSetup: false });
-        console.log(`StaticGroot Thursday auto-build published Broadcast Week ${targetMonday}`);
-      } catch (err) {
-        console.error('Thursday auto-build failed:', err.message);
-      }
-    };
-    setInterval(checkThursday, 60 * 60 * 1000).unref();
-  }
+  // At start and every hour: build this week if it is missing, and next week from Thursday.
+  const store = new StationStore(directory);
+  const check = () => inTurn(() => ensureSchedule(store))
+    .then((built) => { for (const w of built) console.log(`StaticGroot built Broadcast Week ${w.weekStartDate}`); })
+    .catch((err) => console.error('Schedule build failed:', err.message));
+  check();
+  setInterval(check, 60 * 60 * 1000).unref();
 }

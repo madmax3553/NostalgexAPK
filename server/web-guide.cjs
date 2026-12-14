@@ -4,13 +4,7 @@
 // The rendered /guide HTML embeds all published days and works standalone as a static file
 // with zero callbacks to the home server.
 
-const { formatLocalTime, daypartOf, zonedParts } = require('./weekly-scheduler.cjs');
-
-function utcOffsetMinutes(unixSeconds, timeZone) {
-  const p = zonedParts(unixSeconds, timeZone);
-  const localAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000;
-  return Math.round((localAsUtc - unixSeconds) / 60);
-}
+const { formatLocalTime, daypartOf, utcOffsetMinutes } = require('./weekly-scheduler.cjs');
 
 function esc(str) {
   return String(str ?? '')
