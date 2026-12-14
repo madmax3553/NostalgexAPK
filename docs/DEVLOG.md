@@ -3,6 +3,25 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (Schedule service redeployed, both on-air weeks rebuilt)
+
+**Shipped.** The schedule service from commit `96bc0cf` is running on the household server, deployed by the owner with a compose file kept on that server. `POST /build-week` with an empty body rebuilt the weeks of 2026-12-07 and 2026-12-14 in 11.2 s. No APK was installed: the TVs are still on 0.1.39 (40).
+
+**Verified on the live service.**
+- Channel list is the 11 new channels, 1 RETRO CINEMA to 11 HOLIDAZE, generation 6. The three generated channels are gone.
+- `/clock` reports America/Edmonton at UTC-6, and every day checked starts at 03:00 station time.
+- 154 channel-days over 14 dates: 0 missing of 44 sampled, 0 gaps, 0 titles on two channels at once across all 14 days, longest break 300 s.
+- All 210 films aired within the 14 days, median 4 airings. The live library matched the test library: 210 films, 2,388 episodes, 70 series.
+
+**Half-done.**
+- Not checked: what the 0.1.39 app does against the new service. It was not restarted or watched. It may need a restart to pick up the new channel list, and its own day-building is now refused.
+- Repeats on the thin channels are as the test predicted: one HOLIDAZE film aired 31 times in 14 days, one TOONS short 15 times, one AFTER DARK documentary 10 times.
+- COMEDY still includes the Romance and Family genres, so six films with no Comedy tag air on it (Hugo, Flash Gordon, City of Ember and three others). Left as it was; a rule change is the owner's call.
+- The compose file is not in the repository, so the README still describes a hand-run `docker run`.
+- `server/README.md` told readers to build from `./server`, which cannot work because the image takes files from the repository root. Corrected.
+
+**Next.** App 0.1.40: station clock and display zone, the offline screen, no day-building when the service is on, a library load that skips failures. Then install on one TV and compare its guide with the service's.
+
 ## 2026-12-13 (The schedule service builds everything; station clock endpoint)
 
 **Why.** TVs filled any missing day themselves, with a simpler scheduler and their own time zone data, and the first to publish a day locked it. One TV has time zone data from 2023 that is an hour off for the station's zone, and three days in a saved week started an hour late in the pattern that would produce. The decision and the alternatives are in `docs/adr/0001-schedule-service-is-the-only-builder.md`.

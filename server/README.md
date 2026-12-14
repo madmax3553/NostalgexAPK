@@ -10,9 +10,14 @@ channel for each Jellyfin server/user combination. See `docs/adr/0001`.
 Requires Docker and persistent storage. From the repository root:
 
 ```sh
-docker build -t staticgroot-schedules ./server
+docker build -f server/Dockerfile -t staticgroot-schedules .
 docker volume create staticgroot-schedules
 ```
+
+The build runs from the repository root, not from `server/`, because the image also takes
+`channels.json`, `channels-memberships.json` and the channel filter from there. The code is
+baked into the image, so after pulling a change the image has to be rebuilt and the
+container replaced. A pull alone changes nothing.
 
 Generate a service key and keep it in your password manager:
 
@@ -27,9 +32,13 @@ export STATICGROOT_TOKEN='your-generated-key'
 docker run -d --name staticgroot-schedules --restart unless-stopped \
   -p 8787:8787 \
   -e STATICGROOT_TOKEN \
+  -e JELLYFIN_URL -e JELLYFIN_API_KEY \
   -v staticgroot-schedules:/data \
   staticgroot-schedules
 ```
+
+`JELLYFIN_URL` and `JELLYFIN_API_KEY` let the service read the library and build the
+schedule. Without them it serves what is already built and builds nothing.
 
 For a direct Node installation, use Node 22+, set `STATICGROOT_TOKEN` and
 `STATICGROOT_DATA` to a private persistent directory, and run:
