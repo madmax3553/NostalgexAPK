@@ -3,10 +3,10 @@
 # whitelist Tailscale from Android TV standby if present, and launch the app.
 #
 # Usage:
-#   ./scripts/push-android.sh 10.69.69.93
-#   ./scripts/push-android.sh 10.69.69.93 100.64.35.62
-#   ./scripts/push-android.sh --no-build 10.69.69.93
-#   ./scripts/push-android.sh --apk /path/to/app-debug.apk 10.69.69.93
+#   ./scripts/push-android.sh 192.0.2.10
+#   ./scripts/push-android.sh 192.0.2.10 192.0.2.11
+#   ./scripts/push-android.sh --no-build 192.0.2.10
+#   ./scripts/push-android.sh --apk /path/to/app-debug.apk 192.0.2.10
 #   ./scripts/push-android.sh                  # uses ADB_TARGETS, adb.targets in local.properties, or connected adb devices
 set -euo pipefail
 
