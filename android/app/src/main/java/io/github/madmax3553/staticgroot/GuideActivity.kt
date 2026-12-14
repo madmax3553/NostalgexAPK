@@ -69,6 +69,31 @@ class GuideActivity : Activity() {
         }
     }
 
+    /**
+     * While the guide is up, asks the Schedule Service for its clock every minute. Two misses in a
+     * row send the TV to the Offline Screen; one miss alone can be a busy network.
+     */
+    private var serviceMisses = 0
+    private val serviceCheck = object : Runnable {
+        override fun run() {
+            if (!started) return
+            val shared = AppSession.sharedStation
+            if (shared != null) schedulesWorker.execute {
+                val ok = runCatching { shared.syncClock(NorthAmericaTimeZone.zoneIds) }.isSuccess
+                handler.post {
+                    serviceMisses = if (ok) 0 else serviceMisses + 1
+                    if (serviceMisses >= 2 && started && !isDestroyed) goOffline()
+                }
+            }
+            handler.postDelayed(this, SERVICE_CHECK_MS)
+        }
+    }
+
+    private fun goOffline() {
+        startActivity(Intent(this, OfflineActivity::class.java))
+        finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (AppSession.client == null) {
@@ -175,6 +200,10 @@ class GuideActivity : Activity() {
         AppSession.onSchedulesUpdated = {
             handler.post { if (started && !isDestroyed) rebuildSchedules() }
         }
+        io.github.madmax3553.staticgroot.library.LibraryMaintenance.onServiceLost = {
+            handler.post { if (started && !isDestroyed) goOffline() }
+        }
+        handler.postDelayed(serviceCheck, SERVICE_CHECK_MS)
         grid.crawlEnabled = true
         playback.resume()
         focused?.let { if (playback.channel == null) playback.tune(it) }
@@ -185,6 +214,8 @@ class GuideActivity : Activity() {
     override fun onStop() {
         started = false
         AppSession.onSchedulesUpdated = null
+        io.github.madmax3553.staticgroot.library.LibraryMaintenance.onServiceLost = null
+        handler.removeCallbacks(serviceCheck)
         if (::grid.isInitialized) grid.crawlEnabled = false
         handler.removeCallbacks(refresh)
         val activeChannelId = (if (::playback.isInitialized) playback.channel?.id else null) ?: focused?.id
@@ -948,33 +979,8 @@ class GuideActivity : Activity() {
         }.start()
     }
 
-    private fun showCompanionSettings() {
-        val saved = io.github.madmax3553.staticgroot.schedule.CompanionSettings(this)
-        val defaultUrl = AppSession.client?.serverUrl?.let {
-            io.github.madmax3553.staticgroot.schedule.SharedStation.defaultUrl(it)
-        }.orEmpty()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
-        val enabled = CheckBox(this).apply {
-            text = "Use the Schedule Service (${defaultUrl.ifEmpty { "port 8787" }})"
-            isChecked = saved.enabled
-        }
-        val url = EditText(this).apply {
-            hint = "Custom URL override (blank = $defaultUrl)"
-            setText(saved.url)
-            isSingleLine = true
-        }
-        box.addView(enabled); box.addView(url)
-        box.addView(TextView(this).apply { text = "On: every TV airs the schedule the service builds, found at $defaultUrl unless an address is entered. Off: Standalone Mode, this TV builds its own schedule. Restart after saving." })
-        val dialog = AlertDialog.Builder(this).setTitle("Schedule Service").setView(box)
-            .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try { saved.save(url.text.toString(), enabled.isChecked); dialog.dismiss() }
-                catch (e: IllegalArgumentException) { url.error = e.message }
-            }
-        }
-        dialog.show()
-    }
+    private fun showCompanionSettings() =
+        ScheduleServiceDialog.show(this, AppSession.client?.serverUrl.orEmpty())
 
     private fun makePillButton(textValue: String, onClick: (TextView) -> Unit): TextView = TextView(this).apply {
         text = textValue
@@ -1014,5 +1020,6 @@ class GuideActivity : Activity() {
     companion object {
         // Larger preview requested for StaticGroot; grid keeps the remaining 40% of the screen.
         private const val PREVIEW_HEIGHT_FRACTION = .60f
+        private const val SERVICE_CHECK_MS = 60_000L
     }
 }

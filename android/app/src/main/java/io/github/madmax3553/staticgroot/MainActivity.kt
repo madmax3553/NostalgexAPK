@@ -90,13 +90,20 @@ class MainActivity : Activity() {
                 if (e.status == 401 || e.status == 403) {
                     store.clearSession()
                     runOnUiThread { showSignIn("Your session has ended. Please sign in again.") }
-                } else {
-                    runOnUiThread { showRetry(saved, e.message) }
-                }
+                } else serverDown(saved, e.message)
             } catch (e: Exception) {
-                runOnUiThread { showRetry(saved, e.message) }
+                serverDown(saved, e.message)
             }
         }.start()
+    }
+
+    /**
+     * Nothing answered. With the Schedule Service on, Jellyfin and the service are the same
+     * outage, so the TV waits on the Offline Screen. In Standalone Mode it offers a retry.
+     */
+    private fun serverDown(saved: SessionStore.Saved, reason: String?) {
+        if (io.github.madmax3553.staticgroot.schedule.CompanionSettings(this).enabled) openOffline(building = false)
+        else runOnUiThread { showRetry(saved, reason) }
     }
 
     /** The server did not answer. Offer a retry, or sign-in, rather than a dead end. */
@@ -257,7 +264,7 @@ class MainActivity : Activity() {
         } catch (e: JellyfinException) {
             // 503: the service is up but has not built its first week yet.
             Log.w(TAG, "SHARED schedule service not ready at $serviceUrl (${e.message})")
-            runOnUiThread { showServiceDown(client, building = e.status == 503) }
+            openOffline(building = e.status == 503)
             return
         }
         val channels = LibraryMaintenance.runtimeChannels(setup)
@@ -343,29 +350,9 @@ class MainActivity : Activity() {
         finish()
     }
 
-    /**
-     * Placeholder for the Offline Screen: the Schedule Service did not answer, or has no schedule
-     * yet. Offers a retry and the settings needed to point at another address.
-     */
-    private fun showServiceDown(client: JellyfinClient, building: Boolean) {
-        root.removeAllViews()
-        root.addView(title("StaticGroot"))
-        root.addView(TextView(this).apply {
-            textSize = 18f
-            text = if (building) "Building this week's schedule…" else "Schedule Service not reachable."
-            setPadding(0, 0, 0, dp(16))
-        })
-        root.addView(Button(this).apply {
-            text = "Retry"
-            setOnClickListener {
-                root.removeAllViews()
-                root.addView(title("StaticGroot"))
-                status = TextView(this@MainActivity).apply { textSize = 18f; text = "Reading the schedule…" }
-                root.addView(status)
-                Thread { runCatching { loadLibrary(client) }.onFailure { e -> fail(e as? Exception ?: Exception(e)) } }.start()
-            }
-            requestFocus()
-        })
+    private fun openOffline(building: Boolean) = runOnUiThread {
+        startActivity(Intent(this, OfflineActivity::class.java).putExtra(OfflineActivity.EXTRA_BUILDING, building))
+        finish()
     }
 
     /**

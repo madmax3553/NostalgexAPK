@@ -3,6 +3,28 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (App 0.1.40: the offline screen)
+
+**Why.** With the Schedule Service as the only builder, a TV that cannot reach it has nothing to show. Jellyfin and the service run on the same machine, so there is nothing to play either. The decision was a screen that waits and comes back by itself, not a local schedule.
+
+**Shipped.** Nothing installed. Still 0.1.40 (41), built from master, 8.7 MB against 8.1 MB before the clip.
+
+**Changed.**
+- New `OfflineActivity`: a looping test-card clip, the time, "Schedule Service not reachable" (or "Building this week's schedule" when the service answers 503), a countdown to the next check, a Retry button and the Schedule Service settings.
+- The recheck backs off: 30 s, then doubling to 30 minutes, then every 30 minutes. Retry checks at once and starts the backoff again. When the service answers, the app launches again.
+- The clock shows station time if the app synced before the outage. If the app started with the service already down, it shows the TV's own time.
+- The app goes to the screen from three places: a launch that cannot read the service, a launch that cannot reach Jellyfin while the service is switched on, and the guide after two failed clock checks a minute apart or a failed maintenance pass.
+- `scripts/make-offline-clip.sh` generates the clip: a monoscope-style card with the GROOT mark for 20 s, then SMPTE colour bars for 20 s, with a 1 kHz tone over the first 3 s of each. Everything is drawn or generated locally; nothing is downloaded. 1280x720, 15 fps, H.264 Main, 171 KB.
+- The Schedule Service settings dialog moved to its own file so the offline screen can open it, which is the way out to Standalone Mode or another address when the service is gone for good.
+
+**Verified.** The app builds. The clip's two cards were checked by extracting frames, and the tone by measuring levels: about -34 dB in the first 3 s of each card, silence (-91 dB) for the rest. The screen itself has not been run on a TV: not the layout over the clip, not the D-pad focus, not the backoff, not the return to the guide.
+
+**Half-done.**
+- The outage is detected in the guide only while the guide is in front. A TV left in fullscreen playback is in the same activity, so it is covered; a TV with the app in the background is not checked until it comes forward.
+- Playback keeps running until the second missed check, up to two minutes into an outage.
+
+**Next.** Install 0.1.40 on one TV. Check the guide against the service's, then stop the service container and watch the offline screen arrive and leave.
+
 ## 2026-12-13 (App 0.1.40: TVs read the schedule, they do not build it)
 
 **Why.** `docs/adr/0001`: the Schedule Service is the only builder of the schedule. Until this change the app still loaded the library, filtered every channel and packed missing days itself whenever it launched, then asked the service to accept them. The redeployed service now refuses that, and the app's own channel filter dropped the in-season HOLIDAZE channel from its guide because it ignores service channels with ids above 1,000,000.
