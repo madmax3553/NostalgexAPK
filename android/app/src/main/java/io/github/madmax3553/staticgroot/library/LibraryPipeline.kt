@@ -3,14 +3,11 @@ package io.github.madmax3553.staticgroot.library
 import android.content.Context
 import android.util.Log
 import io.github.madmax3553.staticgroot.BuildConfig
-import io.github.madmax3553.staticgroot.channels.ChannelConfig
 import io.github.madmax3553.staticgroot.channels.ChannelConfigLoader
 import io.github.madmax3553.staticgroot.channels.ChannelMemberships
 import io.github.madmax3553.staticgroot.channels.ChannelPools
 import io.github.madmax3553.staticgroot.channels.ChannelRuntime
-import io.github.madmax3553.staticgroot.channels.DYNAMIC_CHANNEL_ID_BASE
 import io.github.madmax3553.staticgroot.channels.FilterClock
-import io.github.madmax3553.staticgroot.channels.GeneratedChannelStore
 import io.github.madmax3553.staticgroot.channels.LibrarySource
 import io.github.madmax3553.staticgroot.channels.Lineup
 import io.github.madmax3553.staticgroot.channels.MediaEnrichment
@@ -27,7 +24,8 @@ import io.github.madmax3553.staticgroot.jellyfin.HttpUrlJellyfinHttp
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinClient
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinItem
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinMapping
-import io.github.madmax3553.staticgroot.schedule.SharedChannel
+import io.github.madmax3553.staticgroot.jellyfin.LibrarySection
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import io.github.madmax3553.staticgroot.schedule.SharedStation
 import java.io.File
 import java.security.MessageDigest
@@ -36,70 +34,94 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
 /**
- * The steps that turn a Jellyfin library into the guide's channels: load, enrich, build pools,
- * build the lineup. They used to live inside MainActivity, tied to its screen. The launch
- * screen and the background refresher now share this one copy, so a reload mid-session builds
- * channels exactly the way a cold launch does.
+ * Loading the Jellyfin library, shared by the launch screen and the background refresher. In
+ * Standalone Mode it also turns the library into channels: enrich, build pools, build the lineup.
+ * With the Schedule Service on, the service decides the channels and a TV builds none.
  *
  * Blocking calls. Run them on a background thread. [onStatus] receives short progress text
  * and may be ignored.
  */
 class LibraryPipeline(private val ctx: Context) {
 
-    class Loaded(val items: List<MediaItem>, val commercials: List<CommercialClip>)
+    /** [complete] is false when a library or a show failed to load and was left out. */
+    class Loaded(val items: List<MediaItem>, val commercials: List<CommercialClip>, val complete: Boolean = true)
 
-    class Built(val channels: List<ChannelRuntime>, val setupVersion: Int, val zone: ZoneId)
-
-    /** Every library, from scratch. */
+    /**
+     * Every library, from scratch. A library that fails to load is left out, and so are the
+     * episodes of a show that fails, so one bad request does not cost the whole launch. Throws
+     * when nothing could be loaded.
+     */
     fun loadAll(client: JellyfinClient, onStatus: (String) -> Unit = {}): Loaded {
         onStatus("Loading libraries...")
         val items = ArrayList<MediaItem>()
         val commercials = ArrayList<CommercialClip>()
         val sections = client.loadSections()
         Log.i(TAG, "sections=${sections.size}")
+        var skipped = 0
+        var lastError: Exception? = null
         for (section in sections) {
-            if (CommercialClips.isLibrary(section.title)) {
-                client.loadItems(section.id, "Movie,Video,MusicVideo").mapNotNullTo(commercials) {
-                    CommercialClips.fromItem(it)
-                }
-                continue
+            try {
+                skipped += loadSection(client, section, items, commercials)
+            } catch (e: Exception) {
+                skipped++
+                lastError = e
+                Log.w(TAG, "section '${section.title}' failed and was left out (${e.message})")
             }
-            if (isShortsSection(section.title)) {
-                val raw = client.loadItems(section.id, "Movie,Video,Episode")
-                var shortCount = 0
-                var trailerCount = 0
-                for (clip in raw) {
-                    val sec = ((clip.RunTimeTicks ?: 0L) + 5_000_000L) / 10_000_000L
-                    val rawName = clip.Name.orEmpty()
-                    if (TRAILER_RE.containsMatchIn(rawName) || sec in 15L..210L) {
-                        if (sec in 15L..240L) {
-                            CommercialClips.fromItem(clip)?.let { commercials.add(it); trailerCount++ }
-                        }
-                        continue
-                    }
-                    mapShortItem(clip)?.let { items.add(it); shortCount++ }
-                }
-                Log.i(TAG, "section '${section.title}' shorts=$shortCount trailers=$trailerCount (raw=${raw.size})")
-                continue
-            }
-            Log.i(TAG, "section '${section.title}' collectionType=${section.collectionType} type=${section.type}")
-            if (section.type == "show") {
-                val series = client.loadSeries(section.id)
-                val episodes = loadEpisodes(client, series)
-                items.addAll(episodes)
-                Log.i(TAG, "  series=${series.size} episodes loaded=${episodes.size}")
-                continue
-            }
-            val isMusic = section.type == "musicvideo"
-            val musicVideoCount = if (isMusic) client.countItems(section.id, "MusicVideo") else 0
-            Log.i(TAG, "  isMusic=$isMusic MusicVideo=$musicVideoCount")
-            val raw = client.loadMovies(section.id, includeItemTypes = JellyfinMapping.itemTypesFor(isMusic, musicVideoCount))
-            val mapped = raw.mapNotNull { JellyfinMapping.toMediaItem(it, isMusicSection = isMusic) }
-            Log.i(TAG, "  loaded raw=${raw.size} mapped=${mapped.size} (no runtime dropped: ${raw.size - mapped.size})")
-            items.addAll(mapped)
         }
+        if (lastError != null && items.isEmpty()) throw lastError
         applyMusicCache(items)
-        return Loaded(items, commercials)
+        return Loaded(items, commercials, complete = skipped == 0)
+    }
+
+    /** Adds one library's items. Returns how many of its shows failed and were left out. */
+    private fun loadSection(
+        client: JellyfinClient, section: LibrarySection,
+        items: MutableList<MediaItem>, commercials: MutableList<CommercialClip>,
+    ): Int {
+        if (CommercialClips.isLibrary(section.title)) {
+            client.loadItems(section.id, "Movie,Video,MusicVideo").mapNotNullTo(commercials) {
+                CommercialClips.fromItem(it)
+            }
+            return 0
+        }
+        if (isShortsSection(section.title)) {
+            val raw = client.loadItems(section.id, "Movie,Video,Episode")
+            var shortCount = 0
+            var trailerCount = 0
+            for (clip in raw) {
+                val sec = ((clip.RunTimeTicks ?: 0L) + 5_000_000L) / 10_000_000L
+                val rawName = clip.Name.orEmpty()
+                if (TRAILER_RE.containsMatchIn(rawName) || sec in 15L..210L) {
+                    if (sec in 15L..240L) {
+                        CommercialClips.fromItem(clip)?.let { commercials.add(it); trailerCount++ }
+                    }
+                    continue
+                }
+                mapShortItem(clip)?.let { items.add(it); shortCount++ }
+            }
+            Log.i(TAG, "section '${section.title}' shorts=$shortCount trailers=$trailerCount (raw=${raw.size})")
+            return 0
+        }
+        Log.i(TAG, "section '${section.title}' collectionType=${section.collectionType} type=${section.type}")
+        if (section.type == "show") {
+            val series = client.loadSeries(section.id)
+            var failed = 0
+            val episodes = loadEpisodes(client, series) { show ->
+                failed++
+                Log.w(TAG, "  episodes of '${show.Name}' failed and were left out")
+            }
+            items.addAll(episodes)
+            Log.i(TAG, "  series=${series.size} episodes loaded=${episodes.size} failed shows=$failed")
+            return failed
+        }
+        val isMusic = section.type == "musicvideo"
+        val musicVideoCount = if (isMusic) client.countItems(section.id, "MusicVideo") else 0
+        Log.i(TAG, "  isMusic=$isMusic MusicVideo=$musicVideoCount")
+        val raw = client.loadMovies(section.id, includeItemTypes = JellyfinMapping.itemTypesFor(isMusic, musicVideoCount))
+        val mapped = raw.mapNotNull { JellyfinMapping.toMediaItem(it, isMusicSection = isMusic) }
+        Log.i(TAG, "  loaded raw=${raw.size} mapped=${mapped.size} (no runtime dropped: ${raw.size - mapped.size})")
+        items.addAll(mapped)
+        return 0
     }
 
     /**
@@ -176,17 +198,26 @@ class LibraryPipeline(private val ctx: Context) {
     }
 
     /** Episodes for many series at once. Six requests in flight, as a simple cap. */
-    fun loadEpisodes(client: JellyfinClient, series: List<JellyfinItem>): List<MediaItem> {
+    /** With [onFailed], a show whose episodes cannot be read is reported and left out. Without it, the failure is thrown. */
+    fun loadEpisodes(
+        client: JellyfinClient, series: List<JellyfinItem>, onFailed: ((JellyfinItem) -> Unit)? = null,
+    ): List<MediaItem> {
         val pool = Executors.newFixedThreadPool(EPISODE_FETCH_THREADS)
         try {
             val futures = series.map { show ->
-                pool.submit<List<MediaItem>> {
+                show to pool.submit<List<MediaItem>> {
                     client.loadEpisodes(show.Id).mapNotNull { JellyfinMapping.toEpisode(it, show) }
                 }
             }
-            return futures.flatMap { it.get() }
-        } catch (e: ExecutionException) {
-            throw e.cause ?: e
+            return futures.flatMap { (show, future) ->
+                try {
+                    future.get()
+                } catch (e: ExecutionException) {
+                    if (onFailed == null) throw e.cause ?: e
+                    onFailed(show)
+                    emptyList()
+                }
+            }
         } finally {
             pool.shutdownNow()
         }
@@ -216,99 +247,25 @@ class LibraryPipeline(private val ctx: Context) {
     }
 
     /**
-     * Channels for the current library: reads the shared setup (which channels are on, the station
-     * zone), builds every pool, then the lineup. What a cold launch does between loading the
-     * library and publishing days.
+     * Standalone Mode only: the guide's channels for the current library. Builds every pool from
+     * channels.json, then the lineup (static channels less the seasonal bundles, plus the one
+     * in-season channel).
      */
-    fun buildChannels(
-        items: List<MediaItem>,
-        shared: SharedStation?,
-        zone: ZoneId,
-        onStatus: (String) -> Unit = {},
-    ): Built {
+    fun buildChannels(items: List<MediaItem>, zone: ZoneId, onStatus: (String) -> Unit = {}): List<ChannelRuntime> {
         val enrichment = enrich(items, onStatus)
-        var config = ChannelConfigLoader.parse(ctx.assets.open("channels.json").bufferedReader().use { it.readText() })
-        var stationZone = zone
-        var disabled = emptySet<Int>()
-        var serverGenerated: List<SharedChannel> = emptyList()
-        var setupVersion = 0
-        if (shared != null) {
-            val setup = shared.setup(config.channels, stationZone.id)
-            stationZone = io.github.madmax3553.staticgroot.schedule.StationClock.zone(setup.timeZone)
-            setupVersion = setup.version
-            config = config.copy(channels = setup.channels
-                .filter { it.enabled && it.id < DYNAMIC_CHANNEL_ID_BASE }.map { it.definition })
-            disabled = setup.channels.filter { !it.enabled && it.id >= DYNAMIC_CHANNEL_ID_BASE }.map { it.id }.toSet()
-            serverGenerated = setup.channels.filter { it.enabled && it.id >= DYNAMIC_CHANNEL_ID_BASE }
-        }
+        onStatus("Building ${items.size} items into channels. This can take a while on a TV.")
+        val config = ChannelConfigLoader.parse(ctx.assets.open("channels.json").bufferedReader().use { it.readText() })
         val memberships = ChannelMemberships.parse(
             ctx.assets.open("channels-memberships.json").bufferedReader().use { it.readText() },
         )
-        val clock = FilterClock(io.github.madmax3553.staticgroot.schedule.StationClock.nowUnix(), stationZone)
+        val clock = FilterClock(StationClock.nowUnix(), zone)
         val static = ChannelPools.buildAll(config, items, enrichment = enrichment, memberships = memberships, clock = clock)
-        val channels = buildLineup(config, static, items, shared, stationZone, clock, disabled, serverGenerated)
-        return Built(channels, setupVersion, stationZone)
-    }
-
-    /**
-     * The guide's channels: static ones less the seasonal bundles, the one in-season channel, and
-     * channels derived from the library (see [Lineup]). With a shared station the generated ones
-     * are registered on the service first, since it refuses days for channels it does not know;
-     * if it cannot register them they are left out rather than failing the launch.
-     */
-    fun buildLineup(
-        config: ChannelConfig, static: List<ChannelRuntime>, items: List<MediaItem>,
-        shared: SharedStation?, zone: ZoneId, clock: FilterClock,
-        disabled: Set<Int>, serverGenerated: List<SharedChannel>,
-    ): List<ChannelRuntime> {
-        val store = GeneratedChannelStore(File(ctx.filesDir, "generated_channels.json"))
-        val lineup = try {
-            Lineup.build(config, static, items, store.load(), java.time.Instant.ofEpochSecond(clock.nowEpochSeconds).atZone(zone).toLocalDate())
+        return try {
+            Lineup.build(config, static, items, emptyList(), clock.now.toLocalDate()).channels
         } catch (e: Exception) {
             Log.w(TAG, "LINEUP failed (${e.javaClass.simpleName}), using the static channels", e)
-            return static
+            static
         }
-        val generatedIds = lineup.generated.map { it.definition.id }.toSet()
-        var channels = lineup.channels
-        var records = lineup.records
-        if (shared != null && (lineup.generated.isNotEmpty() || serverGenerated.isNotEmpty())) {
-            try {
-                val saved = if (lineup.generated.isNotEmpty()) {
-                    shared.addChannels(lineup.generated.map { it.definition }).channels.associateBy { it.id }
-                } else {
-                    serverGenerated.associateBy { it.id }
-                }
-                channels = channels.mapNotNull { rt ->
-                    if (rt.id !in generatedIds) rt
-                    else saved[rt.id]?.takeIf { it.enabled }?.let { ChannelRuntime(it.definition, rt.pool) }
-                }
-                val presentIds = channels.map { it.id }.toSet()
-                val remoteOnly = saved.values
-                    .filter { it.enabled && it.id >= DYNAMIC_CHANNEL_ID_BASE && it.id !in presentIds }
-                    .map { ChannelRuntime(it.definition, emptyList()) }
-                if (remoteOnly.isNotEmpty()) {
-                    channels = (channels + remoteOnly).sortedBy { it.number }
-                }
-                records = records.map { r -> saved[r.id]?.let { r.copy(number = it.definition.number, name = it.name) } ?: r }
-            } catch (e: Exception) {
-                // An older service cannot take generated channels. Fall back to the original lineup,
-                // less any seasonal bundle that is out of season, so in-season channels (already
-                // known to the service) are not lost along with the generated ones.
-                Log.w(TAG, "LINEUP could not register generated channels (${e.message}), using the static lineup")
-                val inSeason = java.time.Instant.ofEpochSecond(clock.nowEpochSeconds).atZone(zone).toLocalDate()
-                val offSeason = config.bundles.filter {
-                    it.activeMonths != null && !io.github.madmax3553.staticgroot.channels.SeasonalChannels.isInSeason(it.activeMonths, inSeason)
-                }.flatMap { it.channelIDs }.toSet()
-                channels = static.filter { it.id !in offSeason }
-                records = emptyList()
-            }
-        } else if (disabled.isNotEmpty()) {
-            channels = channels.filter { it.id !in disabled }
-        }
-        runCatching { store.save(records) }
-        Log.i(TAG, "LINEUP static=${static.size} shown=${channels.size} generated=" +
-            lineup.generated.joinToString { "${it.spec.kind}:${it.definition.name}(${it.pool.size})" })
-        return channels
     }
 
     private fun isShortsSection(title: String): Boolean = SHORTS_SECTION_RE.containsMatchIn(title)

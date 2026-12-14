@@ -314,23 +314,37 @@ data class ChannelSchedule(
 class ChannelScheduler(
     private val zone: ZoneId,
     private val history: AiredHistory = NoHistory,
-    private var requirePublished: Boolean = false,
+    private val requirePublished: Boolean = false,
 ) {
     private val dayCache = HashMap<String, List<Block>>()
-    private val published = HashMap<String, List<Block>>()
+    private val published = HashMap<Int, java.util.TreeMap<Long, List<Block>>>()
 
-    @Synchronized fun installPublished(channelId: Int, dayStart: Long, blocks: List<Block>) {
-        published["$channelId|$dayStart"] = blocks
+    /**
+     * A day the Schedule Service published. It is filed under its own first second and found by its
+     * own start and end, so this TV's idea of the station's zone plays no part.
+     */
+    @Synchronized fun installPublished(channelId: Int, blocks: List<Block>) {
+        if (blocks.isEmpty()) return
+        published.getOrPut(channelId) { java.util.TreeMap() }[blocks.first().startUnix] = blocks
     }
-    @Synchronized fun usePublishedOnly() { requirePublished = true }
+
+    @Synchronized fun clearPublished() = published.clear()
+
+    /** Forgets published days that ended before [unix]. */
+    @Synchronized fun dropPublishedBefore(unix: Long) {
+        published.values.forEach { days -> days.values.removeIf { it.last().endUnix <= unix } }
+    }
+
+    private fun publishedDay(channelId: Int, unix: Long): List<Block>? =
+        published[channelId]?.floorEntry(unix)?.value?.takeIf { unix < it.last().endUnix }
 
     @Synchronized fun clear() = dayCache.clear()
 
     /** The blocks of the local day containing [unix], for one channel's pool. */
     @Synchronized fun dayBlocks(channelId: Int, pool: List<MediaItem>, isPremiere: Boolean, unix: Long): List<Block> {
-        val dayStart = LocalDays.startOfDayUnix(unix, zone)
-        published["$channelId|$dayStart"]?.let { return it }
+        publishedDay(channelId, unix)?.let { return it }
         if (requirePublished) return emptyList()
+        val dayStart = LocalDays.startOfDayUnix(unix, zone)
         val key = "$channelId|$dayStart|${pool.size}|${pool.firstOrNull()?.id}|${pool.lastOrNull()?.id}"
         return dayCache.getOrPut(key) {
             val yesterdayStart = dayStart - 86400
@@ -352,6 +366,10 @@ class ChannelScheduler(
 
     /** Blocks that overlap [fromUnix, toUnix), across every local day in the range. */
     fun blocksInRange(channelId: Int, pool: List<MediaItem>, isPremiere: Boolean, fromUnix: Long, toUnix: Long): List<Block> {
+        if (requirePublished) return synchronized(this) {
+            published[channelId]?.headMap(toUnix, false)?.values.orEmpty()
+                .flatMap { day -> day.filter { it.endUnix > fromUnix && it.startUnix < toUnix } }
+        }
         val out = ArrayList<Block>()
         var cursor = LocalDays.startOfDayUnix(fromUnix, zone)
         val endDay = LocalDays.startOfDayUnix(toUnix, zone)

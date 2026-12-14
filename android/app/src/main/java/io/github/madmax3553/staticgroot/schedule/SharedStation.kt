@@ -3,9 +3,7 @@ package io.github.madmax3553.staticgroot.schedule
 import android.content.Context
 import android.util.Log
 import io.github.madmax3553.staticgroot.channels.ChannelDefinition
-import io.github.madmax3553.staticgroot.channels.ChannelRuntime
 import io.github.madmax3553.staticgroot.channels.MediaItem
-import io.github.madmax3553.staticgroot.channels.MediaType
 import io.github.madmax3553.staticgroot.jellyfin.HttpUrlJellyfinHttp
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,8 +14,9 @@ import io.github.madmax3553.staticgroot.jellyfin.PlaybackFailure
 import io.github.madmax3553.staticgroot.jellyfin.PlaybackObservation
 
 /**
- * Companion settings. By default the companion service is auto-discovered on port 8787 of the
- * signed-in Jellyfin host and identified by the station's SHA-256(serverId|userId) hash.
+ * Where the Schedule Service is, and whether this TV uses it. By default it is on, found on port
+ * 8787 of the signed-in Jellyfin host and identified by the station's SHA-256(serverId|userId)
+ * hash. Switched off, the TV runs in Standalone Mode.
  */
 class CompanionSettings(context: Context) {
     private val prefs = io.github.madmax3553.staticgroot.SecurePrefs.open(context, "staticgroot_companion")
@@ -42,16 +41,10 @@ class CompanionSettings(context: Context) {
     val isShort: Boolean = false,
     val promo: PromoCard? = null,
     val commercials: List<AssignedCommercial> = emptyList())
-@Serializable data class SharedDay(val blocks: List<StoredBlock>, val generation: Int = 0,
-    /** The library revision the publisher had seen. The service refuses a new day from an older one. */
-    val libraryRevision: Int? = null)
+@Serializable data class SharedDay(val blocks: List<StoredBlock>, val generation: Int = 0)
 @Serializable data class LibraryState(val revision: Int = 0, val stamp: String = "", val itemCount: Int = 0,
     val updatedAt: Long = 0)
-@Serializable data class RegenerationDay(val channelId: Int, val dayKey: String, val blocks: List<StoredBlock>)
-@Serializable data class Regeneration(val generation: Int, val days: List<RegenerationDay>)
 @Serializable data class Selection(val channelId: Int? = null)
-@Serializable data class CatalogItem(val id: String, val title: String, val type: String, val seriesId: String?)
-@Serializable data class Catalog(val items: List<CatalogItem>, val libraryRevision: Int? = null)
 @Serializable private data class LibraryPost(val stamp: String, val itemCount: Int)
 /** The Schedule Service's time, the station zone's UTC offset, and the offset of each zone asked for. */
 @Serializable data class StationTime(val nowUnixMs: Long, val timeZone: String, val utcOffsetMinutes: Int,
@@ -65,13 +58,6 @@ class SharedStation(val base: String, val stationId: String) {
     private val root = "$base/v1/stations/$stationId"
     private var generation = 0
     val generationNow: Int get() = generation
-    /** Sent with every new day and the catalog. Null until this TV has read the service's library state. */
-    @Volatile var libraryRevision: Int? = null
-
-    fun publishCatalog(items: List<MediaItem>) {
-        http.post("$root/catalog", headers, json.encodeToString(Catalog.serializer(),
-            Catalog(items.map { CatalogItem(it.id, it.title, it.type.raw, it.seriesId) }, libraryRevision)))
-    }
 
     /**
      * Reads the service's clock and sets the [StationClock] from it. Throws when the service
@@ -93,91 +79,19 @@ class SharedStation(val base: String, val stationId: String) {
         LibraryState.serializer(), http.post("$root/library", headers,
             json.encodeToString(LibraryPost.serializer(), LibraryPost(stamp, itemCount))))
 
-    /** Re-reads the channel setup and its version, for the periodic check. */
+    /** The channel list, its version and the generation. Throws with status 503 until the first week is built. */
     fun currentSetup(): StationSetup = json.decodeFromString(StationSetup.serializer(), http.get("$root/setup", headers))
+        .also { generation = it.generation }
 
-    fun setup(definitions: List<ChannelDefinition>, zone: String): StationSetup = json.decodeFromString(
-        StationSetup.serializer(), http.post("$root/setup", headers, json.encodeToString(
-            StationSetup.serializer(), StationSetup(timeZone = zone,
-                channels = definitions.map { SharedChannel(it.id, it.name, definition = it) })))).also { generation = it.generation }
-
-    /**
-     * Adds channels this device derived from the library (seasonal, franchise, genre). Append-only
-     * on the server: an id already there is left as it is, so every device ends up with the same
-     * name and number. Returns the setup as saved, which is what to use. An older service without
-     * this endpoint answers with an error, and the caller carries on without generated channels.
-     */
-    fun addChannels(definitions: List<ChannelDefinition>): StationSetup = json.decodeFromString(
-        StationSetup.serializer(), http.post("$root/setup/channels", headers, json.encodeToString(
-            StationSetup.serializer(), StationSetup(timeZone = "", channels =
-                definitions.map { SharedChannel(it.id, it.name, definition = it) })))).also { generation = it.generation }
-
-    fun publish(ch: ChannelRuntime, dayKey: String, blocks: List<Block>, items: Map<String, MediaItem>): List<Block> {
-        val proposal = SharedDay(storedBlocks(blocks), generation, libraryRevision)
-        val saved = json.decodeFromString(SharedDay.serializer(), http.post(
-            "$root/days/${ch.id}/$dayKey", headers, json.encodeToString(SharedDay.serializer(), proposal)))
-        return resolve(saved, items)
-    }
-
-    fun existing(ch: ChannelRuntime, dayKey: String, items: Map<String, MediaItem>): List<Block>? = try {
-        resolve(json.decodeFromString(SharedDay.serializer(), http.get("$root/days/${ch.id}/$dayKey", headers)), items)
+    /** A day as the service published it, or null when it has not built that day for that channel. */
+    fun storedDay(channelId: Int, dayKey: String): List<StoredBlock>? = try {
+        json.decodeFromString(SharedDay.serializer(), http.get("$root/days/$channelId/$dayKey", headers)).blocks
     } catch (e: io.github.madmax3553.staticgroot.jellyfin.JellyfinException) {
         if (e.status == 404) null else throw e
     }
 
-    /**
-     * Published days are immutable and shared, so a program this device cannot see (removed from
-     * the library, or hidden from this user) is not rewritten. Its slot goes to a station break
-     * instead, and breaks that end up side by side become one. The break's item is only for the
-     * coming-next card: the next program still on the schedule, else the previous one. A day with
-     * none left resolves to nothing.
-     */
-    internal fun resolve(saved: SharedDay, items: Map<String, MediaItem>): List<Block> {
-        val present = saved.blocks.filter { !it.isBumper && it.itemId in items }
-        if (present.isEmpty()) {
-            if (saved.blocks.isNotEmpty()) Log.w(TAG, "SHARED day has no programs this user can see, leaving it off air")
-            return emptyList()
-        }
-        val missing = saved.blocks.filter { it.itemId !in items }.map { it.itemId }.toSet()
-        if (missing.isNotEmpty()) Log.w(TAG, "SHARED ${missing.size} published programs unavailable, filling with station breaks")
-        val result = ArrayList<Block>()
-        for ((index, stored) in saved.blocks.withIndex()) {
-            val item = items[stored.itemId]
-            val block = if (item != null) {
-                Block(item, stored.startUnix, stored.endUnix, stored.isBumper, stored.mediaOffsetSeconds, stored.isMidBreak,
-                    stored.isShort, stored.promo, stored.commercials)
-            } else {
-                val standIn = saved.blocks.drop(index + 1).firstOrNull { !it.isBumper && it.itemId in items }
-                    ?: present.lastOrNull { it.startUnix < stored.startUnix } ?: present.first()
-                Block(items.getValue(standIn.itemId), stored.startUnix, stored.endUnix, isBumper = true,
-                    promo = stored.promo, commercials = stored.commercials)
-            }
-            val previous = result.lastOrNull()
-            if (previous != null && previous.isBumper && !previous.isMidBreak && block.isBumper && !block.isMidBreak) {
-                result[result.lastIndex] = previous.copy(endUnix = block.endUnix)
-            } else result.add(block)
-        }
-        return result
-    }
-
-    fun regenerate(days: List<Triple<Int, String, List<Block>>>) {
-        val request = Regeneration(generation, days.map { (channel, day, blocks) ->
-            RegenerationDay(channel, day, storedBlocks(blocks))
-        })
-        val saved = json.decodeFromString(StationSetup.serializer(), http.post("$root/regenerate", headers,
-            json.encodeToString(Regeneration.serializer(), request)))
-        generation = saved.generation
-    }
-
-    internal fun storedBlocks(blocks: List<Block>): List<StoredBlock> = blocks.map {
-            StoredBlock(it.item.id, it.startUnix, it.endUnix, it.isBumper,
-                it.mediaOffsetSeconds, it.isMidBreak, if (it.item.type == MediaType.MOVIE &&
-                    it.item.librarySource != io.github.madmax3553.staticgroot.channels.LibrarySource.MUSIC_VIDEO)
-                    it.item.tmdbID?.let { id -> "tmdb:$id" } ?:
-                    "${io.github.madmax3553.staticgroot.channels.stripTrailingYearSuffix(it.item.title.lowercase())}:${it.item.year ?: ""}"
-                    else null,
-                it.isShort, it.promo, it.commercials)
-        }
+    /** Asks the service to rebuild every week on air from the library as it is now. Takes several seconds. */
+    fun rebuildSchedule() { http.post("$root/build-week", headers, "{}") }
 
     fun selection(): Int? = json.decodeFromString(Selection.serializer(),
         http.get("$root/selection", headers)).channelId
@@ -203,6 +117,41 @@ class SharedStation(val base: String, val stationId: String) {
     companion object {
         const val DEFAULT_PORT = 8787
         private const val TAG = "StaticGroot"
+
+        /**
+         * Published days are shared, so a program this device cannot see (removed from
+         * the library, or hidden from this user) is not rewritten. Its slot goes to a station break
+         * instead, and breaks that end up side by side become one. The break's item is only for the
+         * coming-next card: the next program still on the schedule, else the previous one. A day with
+         * none left resolves to nothing.
+         */
+        fun resolve(saved: SharedDay, items: Map<String, MediaItem>): List<Block> {
+            val present = saved.blocks.filter { !it.isBumper && it.itemId in items }
+            if (present.isEmpty()) {
+                if (saved.blocks.isNotEmpty()) Log.w(TAG, "SHARED day has no programs this user can see, leaving it off air")
+                return emptyList()
+            }
+            val missing = saved.blocks.filter { it.itemId !in items }.map { it.itemId }.toSet()
+            if (missing.isNotEmpty()) Log.w(TAG, "SHARED ${missing.size} published programs unavailable, filling with station breaks")
+            val result = ArrayList<Block>()
+            for ((index, stored) in saved.blocks.withIndex()) {
+                val item = items[stored.itemId]
+                val block = if (item != null) {
+                    Block(item, stored.startUnix, stored.endUnix, stored.isBumper, stored.mediaOffsetSeconds, stored.isMidBreak,
+                        stored.isShort, stored.promo, stored.commercials)
+                } else {
+                    val standIn = saved.blocks.drop(index + 1).firstOrNull { !it.isBumper && it.itemId in items }
+                        ?: present.lastOrNull { it.startUnix < stored.startUnix } ?: present.first()
+                    Block(items.getValue(standIn.itemId), stored.startUnix, stored.endUnix, isBumper = true,
+                        promo = stored.promo, commercials = stored.commercials)
+                }
+                val previous = result.lastOrNull()
+                if (previous != null && previous.isBumper && !previous.isMidBreak && block.isBumper && !block.isMidBreak) {
+                    result[result.lastIndex] = previous.copy(endUnix = block.endUnix)
+                } else result.add(block)
+            }
+            return result
+        }
 
         /** Same host and scheme as the Jellyfin server, port 8787. */
         fun defaultUrl(jellyfinServerUrl: String): String = runCatching {

@@ -3,6 +3,33 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (App 0.1.40: TVs read the schedule, they do not build it)
+
+**Why.** `docs/adr/0001`: the Schedule Service is the only builder of the schedule. Until this change the app still loaded the library, filtered every channel and packed missing days itself whenever it launched, then asked the service to accept them. The redeployed service now refuses that, and the app's own channel filter dropped the in-season HOLIDAZE channel from its guide because it ignores service channels with ids above 1,000,000.
+
+**Shipped.** Nothing installed. StaticGroot 0.1.40 (41) builds from master. The TVs are still on 0.1.39 (40).
+
+**Changed.**
+- With the service on, launch reads the station clock, the channel list and the days from the service, and builds nothing. The channel list is exactly the service's, so a seasonal channel or a catch-all channel needs no matching logic on the TV.
+- A launch with a saved snapshot no longer asks Jellyfin for the library at all; the background pass checks it within 90 seconds. Before, a launch without a usable snapshot loaded the library, fetched TMDB data and filtered 13 channels.
+- Published days are found by their own first and last second, not by the TV working out where the station's day starts. A TV's zone data no longer has any part in what is on air.
+- A service that cannot be reached, or that has no schedule yet, stops the launch at a plain message with a Retry button. This is a placeholder for the offline screen. The app no longer falls back to a local schedule.
+- The background pass only reads: clock, channel list, library revision, and the days for the next seven. It never publishes a day or a channel, and it reports a lost service through a hook the offline screen will use.
+- When the service rebuilds the schedule (its setup version changes), a running TV drops every saved day and reads them again on its next pass, within 15 minutes.
+- Library load skips a library, or the episodes of a show, that fails to load, instead of failing the launch. A partial load is used for that session only: it is not saved, and nothing refreshes it until the next launch.
+- Standalone Mode (service switched off in Settings) keeps the app's own scheduler and channel filter, and keeps two days of history. With the service on, the 14.7 MB day history a test TV had accumulated is deleted at launch.
+- Settings: "Force regenerate schedules" is replaced by "Rebuild the schedule", which asks the service to rebuild every week on air. "Shared schedule service" is now "Schedule Service" and says which mode the TV is in.
+
+**Verified.** The app builds. Lint reports the same 3 errors as before this work (Media3 opt-in at `GuideActivity.kt:346`), and 71 warnings against 74. Nothing here has run on a TV: not the launch from the service, not the background pass, not Standalone Mode.
+
+**Half-done.**
+- Not built yet: the offline screen with its test-card clip, clock and backing-off recheck. A lost service mid-session is logged and nothing else happens.
+- The app no longer reads TMDB data when the service is on, so `enrichment_cache.json` on a TV is unused there.
+- Dead code left in place, with no caller: `GenerationReshuffler`, `GeneratedChannelStore`, the franchise planner in `LibraryChannelPlanner`.
+- Not checked: whether a TV whose Jellyfin user cannot see part of the library behaves sensibly, since the channel list now comes from the service's view of the library.
+
+**Next.** Install 0.1.40 on one TV and compare its guide with the service's; then the offline screen.
+
 ## 2026-12-13 (App: station clock and display zone)
 
 **Why.** One TV has time zone data from 2023 and gets the station's zone an hour wrong, and any TV's own clock can be off. The app read the TV's clock in about twenty places to decide what is on air and to print times.

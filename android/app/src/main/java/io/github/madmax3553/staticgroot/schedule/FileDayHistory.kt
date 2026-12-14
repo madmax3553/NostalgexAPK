@@ -16,6 +16,14 @@ class FileDayHistory(private val dir: File) : AiredHistory {
         dir.mkdirs()
     }
 
+    /** Deletes days before [dayKey]. Building a day reads only the day before it. */
+    fun pruneBefore(dayKey: String) {
+        dir.listFiles()?.forEach { f ->
+            val day = f.name.substringAfter('_', "").substringBefore('.')
+            if (day.length == 10 && day < dayKey) f.delete()
+        }
+    }
+
     private fun file(channelId: Int, dayKey: String) = File(dir, "${channelId}_$dayKey.txt")
 
     private fun read(channelId: Int, dayKey: String): List<String> {

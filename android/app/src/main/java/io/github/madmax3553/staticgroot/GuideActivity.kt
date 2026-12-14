@@ -146,7 +146,7 @@ class GuideActivity : Activity() {
         grid.schedules = schedules
         grid.windowStart = nowInit / 1800 * 1800
         grid.channels = AppSession.channels.sortedBy { it.number }.filter {
-            displaySettings.showOffAirChannels || schedules[it.id]?.nowPlaying != null || it.pool.isNotEmpty()
+            displaySettings.showOffAirChannels || schedules[it.id]?.nowPlaying != null
         }
         root.addView(top)
         root.addView(grid)
@@ -162,7 +162,7 @@ class GuideActivity : Activity() {
         root.post { layoutTuner() }
         val preferredId = AppSession.lastChannelId ?: displaySettings.lastChannelId
         focused = grid.channels.firstOrNull { it.id == preferredId }
-            ?: grid.channels.firstOrNull { schedules[it.id]?.nowPlaying != null || it.pool.isNotEmpty() }
+            ?: grid.channels.firstOrNull { schedules[it.id]?.nowPlaying != null }
             ?: grid.channels.firstOrNull()
         focused?.let { grid.select(it.id) }
         grid.requestFocus()
@@ -807,20 +807,26 @@ class GuideActivity : Activity() {
             refreshCommercials(valueView)
         }
 
-        addRow("Shared schedule service", "CONFIGURE") {
+        addRow("Schedule Service", if (AppSession.sharedStation != null) "ON" else "STANDALONE") {
             showCompanionSettings()
         }
 
-        addRow("Force regenerate schedules", "REBUILD 3 DAYS") {
-            AlertDialog.Builder(this@GuideActivity).setTitle("Regenerate station schedules?")
-                .setMessage("Replaces today and the next two days on the shared service. Advertised times will change. Other TVs must restart to load the new lineup.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Regenerate") { _, _ ->
-                    dialog.dismiss()
-                    startActivity(Intent(this@GuideActivity, MainActivity::class.java)
-                        .putExtra("force_regenerate", true))
-                    finish()
-                }.show()
+        AppSession.sharedStation?.let { shared ->
+            addRow("Rebuild the schedule", "REBUILD") { valueView ->
+                AlertDialog.Builder(this@GuideActivity).setTitle("Rebuild the schedule?")
+                    .setMessage("The Schedule Service rebuilds every week on air from the library as it is now. What is playing changes on every TV.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Rebuild") { _, _ ->
+                        valueView.text = "REBUILDING…"
+                        Thread {
+                            val result = runCatching { shared.rebuildSchedule() }
+                            io.github.madmax3553.staticgroot.library.LibraryMaintenance.requestSoon()
+                            handler.post {
+                                if (!isDestroyed) valueView.text = if (result.isSuccess) "DONE" else "FAILED"
+                            }
+                        }.start()
+                    }.show()
+            }
         }
 
         addRow("Retry playback", "RETUNE") {
@@ -883,16 +889,20 @@ class GuideActivity : Activity() {
 
     private fun timeZoneSummary(): String {
         val chosen = displaySettings.timeZone
-        val resolved = displaySettings.resolveZoneId(AppSession.stationZone).id
-        return if (chosen == NorthAmericaTimeZone.AUTO) "Auto ($resolved)" else chosen.label
+        return if (chosen == NorthAmericaTimeZone.AUTO) autoZoneLabel() else chosen.label
     }
+
+    /** The picker's first choice: station time with the service on, this TV's own zone in Standalone Mode. */
+    private fun autoZoneLabel(): String =
+        if (AppSession.sharedStation != null) "Station time (${AppSession.stationZoneId})"
+        else "This TV's time (${AppSession.stationZoneId})"
 
     private fun showTimeZone(onUpdated: () -> Unit = {}) {
         val zones = NorthAmericaTimeZone.entries
         val labels = zones.map { z ->
-            if (z == NorthAmericaTimeZone.AUTO) "Auto (${z.resolve(this, AppSession.stationZone).id})" else z.label
+            if (z == NorthAmericaTimeZone.AUTO) autoZoneLabel() else z.label
         }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Time zone (North America)")
+        AlertDialog.Builder(this).setTitle("Show times in")
             .setSingleChoiceItems(labels, zones.indexOf(displaySettings.timeZone)) { dialog, which ->
                 val chosen = zones[which]
                 if (chosen != displaySettings.timeZone) {
@@ -945,7 +955,7 @@ class GuideActivity : Activity() {
         }.orEmpty()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
         val enabled = CheckBox(this).apply {
-            text = "Sync schedule across devices (${defaultUrl.ifEmpty { "port 8787" }})"
+            text = "Use the Schedule Service (${defaultUrl.ifEmpty { "port 8787" }})"
             isChecked = saved.enabled
         }
         val url = EditText(this).apply {
@@ -954,8 +964,8 @@ class GuideActivity : Activity() {
             isSingleLine = true
         }
         box.addView(enabled); box.addView(url)
-        box.addView(TextView(this).apply { text = "Automatically connects to $defaultUrl using your Jellyfin server & user hash. Restart after saving." })
-        val dialog = AlertDialog.Builder(this).setTitle("Shared schedules").setView(box)
+        box.addView(TextView(this).apply { text = "On: every TV airs the schedule the service builds, found at $defaultUrl unless an address is entered. Off: Standalone Mode, this TV builds its own schedule. Restart after saving." })
+        val dialog = AlertDialog.Builder(this).setTitle("Schedule Service").setView(box)
             .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

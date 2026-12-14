@@ -6,14 +6,15 @@ import io.github.madmax3553.staticgroot.jellyfin.JellyfinClient
 import io.github.madmax3553.staticgroot.schedule.ChannelSchedule
 import io.github.madmax3553.staticgroot.schedule.ChannelScheduler
 import io.github.madmax3553.staticgroot.schedule.FileDayHistory
+import io.github.madmax3553.staticgroot.schedule.LocalDays
+import io.github.madmax3553.staticgroot.schedule.StationClock
 import java.io.File
 import java.time.ZoneId
 import java.time.Instant
 
 /**
  * In-memory session shared by the activities. The sign-in itself is persisted separately and
- * encrypted by SessionStore, and the schedule keeps its own day history on disk. What lives here
- * is rebuilt from the server on every cold start.
+ * encrypted by SessionStore. What lives here is rebuilt at every launch.
  */
 object AppSession {
     @Volatile var client: JellyfinClient? = null
@@ -25,9 +26,29 @@ object AppSession {
     @Volatile var lastChannelId: Int? = null
     @Volatile var onSchedulesUpdated: (() -> Unit)? = null
     @Volatile var stationZone: ZoneId = ZoneId.systemDefault()
+    /** The station zone's name, for display and for the saved snapshot. [stationZone] may be a bare offset. */
+    @Volatile var stationZoneId: String = ZoneId.systemDefault().id
 
-    fun init(historyDir: File) {
-        scheduler = ChannelScheduler(stationZone, FileDayHistory(historyDir))
+    /** Takes the station zone from the Schedule Service's clock answer. */
+    fun useStationTime(time: io.github.madmax3553.staticgroot.schedule.StationTime) {
+        stationZoneId = time.timeZone
+        stationZone = StationClock.zone(time.timeZone)
+    }
+
+    /**
+     * With the Schedule Service on, the only days are the ones it published, and the history a
+     * TV kept for building its own is deleted. Standalone Mode builds its own days and keeps
+     * yesterday's and today's.
+     */
+    fun init(historyDir: File, serviceOn: Boolean) {
+        scheduler = if (serviceOn) {
+            historyDir.deleteRecursively()
+            ChannelScheduler(stationZone, requirePublished = true)
+        } else {
+            val history = FileDayHistory(historyDir)
+            history.pruneBefore(LocalDays.dayKey(StationClock.nowUnix() - 86400, stationZone))
+            ChannelScheduler(stationZone, history)
+        }
     }
 
     fun notifySchedulesUpdated() {
