@@ -3,6 +3,27 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (0.1.40 installed on one TV)
+
+**Shipped.** StaticGroot 0.1.40 (41) debug build installed on the Sony Android TV. The Fire TV Sticks are still on 0.1.39 (40).
+
+**Verified on that TV.**
+- Launch from the saved snapshot reached the guide in 2.1 s, with 11 channels at generation 6, version 14, read from the service.
+- The guide's clock read 10:53 PM when the station clock and a correct computer both read 22:53. This is the TV whose own zone data is an hour off.
+- The channel it tuned (SITCOMS) was playing the programme the service listed for that minute.
+- The first background pass ran 1 s after launch: an incremental library check (1 changed series) and 44 more channel-days read, 88 held in all.
+
+**Not verified.**
+- The offline screen. It needs the service stopped, which has not been done.
+- Channels 10 and 11 on screen: the log reports 11 channels, the screenshot showed rows 3 to 7.
+- Standalone Mode, the Rebuild row in Settings, and the time zone picker.
+
+**Seen.**
+- The same short was on two channels at the same minute, twice (one short on COMEDY and SCI-FI TV, another on CRIME & ACTION TV and TOONS). The no-duplicates rule covers films and series, not shorts.
+- The service answers 404 for days beyond the built weeks, and the app logs each as a failed request. Harmless, but noisy: 11 warnings a pass.
+
+**Next.** Stop the service container with the TV on to test the offline screen, then start it and confirm the guide comes back. Then the Fire TV Sticks.
+
 ## 2026-12-13 (App 0.1.40: the offline screen)
 
 **Why.** With the Schedule Service as the only builder, a TV that cannot reach it has nothing to show. Jellyfin and the service run on the same machine, so there is nothing to play either. The decision was a screen that waits and comes back by itself, not a local schedule.
