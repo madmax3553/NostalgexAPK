@@ -47,6 +47,8 @@ class OfflineActivity : Activity() {
     private var nextCheckAt = 0L
     private var checking = false
     private var building = false
+    /** Opened from Settings to look at the screen. The service is fine; Back returns to the guide. */
+    private var testing = false
     private var shown = false
 
     private val tick = object : Runnable {
@@ -61,6 +63,7 @@ class OfflineActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         building = intent.getBooleanExtra(EXTRA_BUILDING, false)
+        testing = intent.getBooleanExtra(EXTRA_TEST, false)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         player = ExoPlayer.Builder(this).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.parse("android.resource://$packageName/${R.raw.offline_clip}")))
@@ -81,7 +84,7 @@ class OfflineActivity : Activity() {
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val retry = Button(this).apply {
             text = "Retry now"
-            setOnClickListener { attempt = 0; check() }
+            setOnClickListener { attempt = 0; check(manual = true) }
         }
         buttons.addView(retry)
         buttons.addView(Button(this).apply {
@@ -137,21 +140,25 @@ class OfflineActivity : Activity() {
         clock.text = format.format(Date(StationClock.nowMs()))
         message.text = if (building) "Building this week's schedule" else "Schedule Service not reachable"
         val left = ((nextCheckAt - SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)
-        countdown.text = if (checking) "Checking…" else "Next check in ${left / 60}:${"%02d".format(left % 60)}"
+        val next = if (checking) "Checking…" else "Next check in ${left / 60}:${"%02d".format(left % 60)}"
+        countdown.text = if (testing) "$next  •  TEST: Back returns to the guide" else next
     }
 
-    /** Asks the service for its clock and channel list. An answer to both means a launch will work. */
-    private fun check() {
+    /**
+     * Asks the service for its clock and channel list. An answer to both means a launch will work.
+     * In a test the timed checks are made to fail, so the backoff can be watched; Retry checks for real.
+     */
+    private fun check(manual: Boolean = false) {
         if (checking) return
         checking = true
         render()
         Thread {
-            val state = probe()
+            val state = if (testing && !manual) State.DOWN else probe()
             handler.post {
                 checking = false
                 if (isDestroyed) return@post
                 when (state) {
-                    State.UP -> { startActivity(Intent(this, MainActivity::class.java)); finish() }
+                    State.UP -> { if (!testing) startActivity(Intent(this, MainActivity::class.java)); finish() }
                     State.BUILDING -> { building = true; scheduleNext(); render() }
                     State.DOWN -> { building = false; scheduleNext(); render() }
                 }
@@ -184,6 +191,7 @@ class OfflineActivity : Activity() {
 
     companion object {
         const val EXTRA_BUILDING = "building"
+        const val EXTRA_TEST = "test"
         /** 30 s, doubling to 30 min, then every 30 min. */
         private val BACKOFF_SECONDS = intArrayOf(30, 60, 120, 240, 480, 960, 1800)
     }

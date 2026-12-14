@@ -3,6 +3,10 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (0.1.41: a Settings row to test the offline screen)
+
+**Changed.** Settings has a "Test offline screen" row (service on only), because the real screen can only be reached by stopping the service. In a test the timed rechecks are made to fail so the backoff can be watched, Retry checks the service for real, and Back or a successful Retry returns to the guide. StaticGroot 0.1.41 (42) builds; not installed, the test TV has 0.1.40 (41).
+
 ## 2026-12-13 (0.1.40 installed on one TV)
 
 **Shipped.** StaticGroot 0.1.40 (41) debug build installed on the Sony Android TV. The Fire TV Sticks are still on 0.1.39 (40).

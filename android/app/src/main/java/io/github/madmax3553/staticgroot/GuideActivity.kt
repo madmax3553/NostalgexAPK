@@ -858,6 +858,10 @@ class GuideActivity : Activity() {
                         }.start()
                     }.show()
             }
+            addRow("Test offline screen", "OPEN") {
+                dialog.dismiss()
+                startActivity(Intent(this@GuideActivity, OfflineActivity::class.java).putExtra(OfflineActivity.EXTRA_TEST, true))
+            }
         }
 
         addRow("Retry playback", "RETUNE") {
