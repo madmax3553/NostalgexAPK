@@ -33,14 +33,33 @@ object ChannelPools {
         // not once per channel.
         val prepared = RuleFilter.prepare(cached, memberships, config.exclusiveRules)
         val hour = clock.now.hour
-        return config.channels.map { ch ->
-            val matched = RuleFilter.filterPrepared(
+        val matchedById = config.channels.associate { ch ->
+            ch.id to RuleFilter.filterPrepared(
                 pool = prepared,
                 rules = ch.rules,
                 channelID = ch.id,
                 category = ch.category,
                 clock = clock,
             )
+        }
+        // A catch-all channel also takes every title that no channel on air this season carries.
+        val today = clock.now.toLocalDate()
+        val offSeason = config.bundles
+            .filter { it.activeMonths != null && !SeasonalChannels.isInSeason(it.activeMonths, today) }
+            .flatMap { it.channelIDs }.toSet()
+        return config.channels.map { ch ->
+            var matched = matchedById.getValue(ch.id)
+            if (ch.rules?.catchAll == true) {
+                val carried = HashSet<String>()
+                for (other in config.channels) {
+                    if (other.id == ch.id || other.id in offSeason) continue
+                    matchedById.getValue(other.id).forEach { carried.add(it.id) }
+                }
+                matched.forEach { carried.add(it.id) }
+                matched = matched + items.filter {
+                    it.id !in carried && it.librarySource != LibrarySource.MUSIC_VIDEO && it.genres != listOf("Short")
+                }
+            }
             ChannelRuntime(ch, filteredPool(matched, ch.timeRestrictions, hour), matched)
         }
     }

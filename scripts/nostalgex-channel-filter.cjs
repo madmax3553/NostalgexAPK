@@ -192,14 +192,18 @@ function itemPasses(item, channel, opts = {}) {
 
   const isKids = category === "kids";
   const hasFamilyGenre = includeList(r).some((g) => g.toLowerCase() === "family");
-  const isFamilySafe = isKids || hasFamilyGenre;
+  const isFamilySafe = typeof r.familySafe === "boolean" ? r.familySafe : isKids || hasFamilyGenre;
   if (isFamilySafe && item.contentRating && ADULT_RATINGS.has(item.contentRating)) {
     return false;
   }
 
   const hasGenreInclude = includeList(r).length > 0;
   const hasStudioRule = Array.isArray(r.studios) && r.studios.length > 0;
-  const isStudioChannel = hasStudioRule && !hasGenreInclude;
+  // `ignoreGenreLocks` lifts the station-wide genre locks below, so an animated western
+  // can sit on the cartoon channel. A catch-all channel always lifts them: it exists to
+  // carry what the locks keep off every other channel.
+  const isStudioChannel =
+    (hasStudioRule && !hasGenreInclude) || r.ignoreGenreLocks === true || r.catchAll === true;
 
   const hasTitleCurated = Array.isArray(r.titleContains) && r.titleContains.length > 0;
   const allowsAnimation =
@@ -601,9 +605,26 @@ function filterPool(allItems, channel, opts = {}) {
   };
 }
 
+/**
+ * Pool for a catch-all channel (`rules.catchAll`): what its own rules match, plus every
+ * item that is in none of `otherPools`. `otherPools` are the pools of the channels on air
+ * in the same Broadcast Week, so a title only lands here while nothing else carries it.
+ */
+function catchAllPool(allItems, channel, otherPools, opts = {}) {
+  const carried = new Set();
+  for (const pool of otherPools) for (const it of pool) carried.add(it.id);
+  const own = filterPool(allItems, channel, opts).items;
+  const seen = new Set(own.map((it) => it.id));
+  const leftovers = allItems
+    .filter((it) => !carried.has(it.id) && !seen.has(it.id))
+    .map((it) => ({ ...it, poolVia: "catchAll" }));
+  return [...own, ...leftovers];
+}
+
 const api = {
   itemPasses,
   filterPool,
+  catchAllPool,
   parseTmdbIdFromPlex,
   passesYearRange,
   releaseYear,

@@ -3,6 +3,33 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (Channel lineup v40: AFTER DARK, no exclusive rules, empty membership file)
+
+**Why.** A review of the upstream Android app turned up a bug in our own data: the membership file was never migrated when the lineup went from v38 to v39, so five channel ids meant a different channel and seven pointed at nothing. Measured against a test library of 2,614 items, the stale file put five crime films on TOONS, and 68 items (30 films, 3 series) were on no channel at all.
+
+**Shipped.** Nothing deployed. `channels.json` v40 and the code below are on master. The schedule service has not been redeployed and no APK was installed.
+
+**Changed.**
+- `channels-memberships.json` is emptied (version 2). It named only 93 of the test library's 296 titles and a remap would have moved four placements, two of them wrong, so channels now come from genre rules alone.
+- All exclusive rules are gone. A seasonal channel shares its titles with the year-round channels, and the scheduler's no-duplicates rule keeps one title off two channels at once.
+- Channel 3 is COMEDY with the family rule off, because the household is adults only: 55 to 74 films in the test library.
+- CRIME & THRILLERS lost its 2000-and-later limit: 44 to 90 films.
+- TOONS takes all animation with the family rule off and ignores the station-wide genre locks, because Cowboy Bebop was kept off it by a Western tag.
+- New channel 10, AFTER DARK, is a catch-all: adult-rated comedies plus every title no other on-air channel carries that week. Seasonal channels moved to numbers 11 to 14 to make room.
+- Three new rule keys, read by the JS filter and the Kotlin filter: `familySafe`, `ignoreGenreLocks`, `catchAll`. The Swift app does not read them.
+- Scheduler: a channel holding both films and series now shares airtime in proportion to the hours of each. Before, it always picked a series, so a mixed channel aired almost no films (TOONS: 4 film airings in a test week, now 32).
+- Scheduler: a seasonal channel airs only the episodes it holds, on its own cursor, and is never a series's Home Channel. Before, it would have played those series from wherever their cursor stood.
+
+**Verified.** A test week built on this machine from the test library: 11 channels, 77 channel-days, 0 gaps between blocks, 0 titles on two channels at once, longest break 300 s, every day starting at 09:00 UTC (03:00 at UTC-6). The Android app builds. Not run on a TV or on the schedule service.
+
+**Half-done.**
+- Film picking is still uneven: on AFTER DARK one documentary aired 9 times in the test week while 39 films aired at all. Least-recently-aired picking with a 30-day history is the next change.
+- HOLIDAZE has 5 films and 12 episodes, so it repeats heavily (one film 12 times in the test week). Accepted for now; the fix is more holiday titles.
+- The schedule service still accepts days from TVs, and a rebuild does not yet replace the channel list, so the three old generated channels are still on the server.
+- `index.html`'s generated lineup was already out of step with `channels.json` before this change and was not re-rendered.
+
+**Next.** Least-recently-aired film picking; the schedule service as the only builder of the schedule, with a rebuild that replaces the channel list; then the app (station clock, offline screen). Redeploy the schedule service once the service changes land, not before.
+
 ## 2026-12-10 (Hybrid hour-seeking scheduler, 5-minute break cap, Android Shorts loading)
 
 **Why.** After commit `cc99101` removed the break cap in `weekly-scheduler.cjs` to enforce `:00/:30` (TV) and `:00/:15/:30/:45` (movies), schedules still produced 10 to 30 minute station breaks and poor `:00` alignment: unconditional 60 s mid-breaks and `MIN_BREAK_SECONDS = 30` pushed exact 30 m, 60 m, and 119 to 120 m titles past clock boundaries; 43 to 52 m dramas never packed 2 into 90 m; 11 m cartoons stopped at 3 episodes; `usedShortsToday` exhausted matching Shorts in Overnight before Prime Time; TV channels phase-locked onto `:30`; movies ignored runtime fit; Android `LibraryPipeline.kt` did not fetch `Video` items from a `Shorts` library (causing `SharedStation.resolve` to turn missing Shorts back into merged station breaks); and `StationTiming.gridOffset` staggered client-built fallback days off `:00/:30`.

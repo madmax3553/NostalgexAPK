@@ -48,6 +48,14 @@ _Avoid_: Watch pointer, episode index
 Two or more consecutive episodes of a series that form one continuous narrative (such as Part 1 and Part 2 or a "to be continued" cliffhanger) and must always air back-to-back in order as a single unbreakable unit.
 _Avoid_: Two-parter, sequel pair
 
+**Catch-All Channel**:
+The channel that carries every title no other channel on air in that **Broadcast Week** carries, alongside the titles its own rules pick.
+_Avoid_: Unmatched channel, leftovers channel
+
+**Seasonal Channel**:
+A channel on air only during its months, sharing its titles with the year-round channels instead of taking them away.
+_Avoid_: Holiday channel, exclusive channel
+
 **Bumper**:
 A station break between programs that carries commercial clips and server-authored promotional cards (such as recurring **Strip** times, next week's highlights, or **Lifecycle Feed** notices).
 _Avoid_: Intermission, ad slot

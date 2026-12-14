@@ -74,6 +74,9 @@ data class ChannelRules(
     val metacriticMin: Int? = null,
     val wonOscar: Boolean? = null,
     val manifestOnly: Boolean? = null,
+    val familySafe: Boolean? = null,
+    val ignoreGenreLocks: Boolean? = null,
+    val catchAll: Boolean? = null,
 )
 
 @Serializable

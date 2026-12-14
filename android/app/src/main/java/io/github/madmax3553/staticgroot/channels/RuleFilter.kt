@@ -241,12 +241,15 @@ object RuleFilter {
         val currentYear = clock.currentYear
         val isKids = category == "kids"
         val hasFamilyGenre = rules.genres?.include?.any { it.lowercase() == "family" } ?: false
-        val isFamilySafe = isKids || hasFamilyGenre
+        val isFamilySafe = rules.familySafe ?: (isKids || hasFamilyGenre)
 
         // Studio-only channels (streamers such as Netflix or HBO) bypass genre locks,
         // so they show all their content.
-        val isStudioChannel = !(rules.studios ?: emptyList()).isEmpty() &&
-            (rules.genres?.include?.isEmpty() ?: true)
+        // ignoreGenreLocks lifts them too, and a catch-all channel always does: it carries what
+        // the locks keep off every other channel.
+        val isStudioChannel = (!(rules.studios ?: emptyList()).isEmpty() &&
+            (rules.genres?.include?.isEmpty() ?: true)) ||
+            rules.ignoreGenreLocks == true || rules.catchAll == true
 
         val allowsHorror = isStudioChannel || channelIncludesGenre(rules, HORROR_GENRES)
         val allowsReality = isStudioChannel || channelIncludesGenre(rules, REALITY_GENRES)

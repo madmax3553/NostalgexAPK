@@ -1,120 +1,11 @@
 {
-  "version": 39,
-  "exclusiveRules": [
-    {
-      "channelIDs": [
-        130,
-        413
-      ],
-      "genres": [
-        "Holiday",
-        "Christmas"
-      ],
-      "titleContains": [
-        "Christmas",
-        "Holiday",
-        "Xmas",
-        "Santa",
-        "Grinch",
-        "Scrooge",
-        "Nutcracker",
-        "Reindeer",
-        "Snowman",
-        "Mistletoe",
-        "Noel",
-        "Merry",
-        "Rudolph",
-        "Frosty",
-        "Hanukkah",
-        "Kwanzaa",
-        "Yuletide",
-        "Winter Wonderland",
-        "Jingle"
-      ],
-      "editorialTitles": [
-        "Home Alone",
-        "Home Alone 2",
-        "Home Alone 3",
-        "Elf",
-        "It's a Wonderful Life",
-        "The Holiday",
-        "Love Actually",
-        "Klaus",
-        "Noelle",
-        "A Christmas Story",
-        "A Christmas Story Christmas",
-        "The Polar Express",
-        "Jingle All the Way",
-        "The Santa Clause",
-        "The Santa Clause 2",
-        "The Santa Clause 3",
-        "How the Grinch Stole Christmas",
-        "The Grinch",
-        "National Lampoon's Christmas Vacation",
-        "Miracle on 34th Street",
-        "White Christmas",
-        "Bad Santa",
-        "Bad Santa 2",
-        "The Night Before",
-        "Scrooged",
-        "Gremlins",
-        "Arthur Christmas",
-        "The Muppet Christmas Carol",
-        "Krampus",
-        "Violent Night",
-        "Happiest Season",
-        "Spirited",
-        "Last Christmas",
-        "The Christmas Chronicles",
-        "The Christmas Chronicles 2",
-        "Trading Places",
-        "Batman Returns",
-        "Rocky IV",
-        "The Family Man",
-        "While You Were Sleeping",
-        "The Family Stone",
-        "Four Christmases",
-        "Fred Claus",
-        "Jack Frost",
-        "8-Bit Christmas",
-        "Jingle Jangle",
-        "A Boy Called Christmas",
-        "Holiday Inn",
-        "The Shop Around the Corner"
-      ]
-    },
-    {
-      "genres": [
-        "Anime"
-      ],
-      "channelIDs": [
-        9
-      ],
-      "manifestExclusive": true
-    },
-    {
-      "channelID": 141,
-      "titleContains": [
-        "Halloween",
-        "Scream"
-      ],
-      "editorialTitles": [
-        "Halloween",
-        "Halloween II",
-        "Halloween III: Season of the Witch",
-        "Halloween 4: The Return of Michael Myers",
-        "Halloween H20",
-        "Halloween (2018)",
-        "Halloween Kills",
-        "Halloween Ends"
-      ]
-    }
-  ],
+  "version": 40,
+  "exclusiveRules": [],
   "bundles": [
     {
       "id": "movies",
       "name": "MOVIES",
-      "description": "Retro cinema, action, sci-fi, comedy, family, crime and thrillers",
+      "description": "Retro cinema, action, sci-fi, comedy, crime and thrillers",
       "channelIDs": [
         1,
         2,
@@ -139,6 +30,14 @@
       "description": "Cartoons, anime and animated films",
       "channelIDs": [
         9
+      ]
+    },
+    {
+      "id": "after-dark",
+      "name": "AFTER DARK",
+      "description": "Adult comedies, plus anything on no other channel this week",
+      "channelIDs": [
+        10
       ]
     },
     {
@@ -229,7 +128,7 @@
     {
       "id": 3,
       "number": 3,
-      "name": "COMEDY & FAMILY",
+      "name": "COMEDY",
       "colorHex": "#FFB703",
       "category": "movies",
       "minItems": 5,
@@ -247,7 +146,8 @@
             "Anime",
             "Horror"
           ]
-        }
+        },
+        "familySafe": false
       }
     },
     {
@@ -259,10 +159,6 @@
       "minItems": 5,
       "rules": {
         "type": "movie",
-        "yearRange": {
-          "min": 2000,
-          "max": 2099
-        },
         "genres": {
           "include": [
             "Crime",
@@ -393,12 +289,43 @@
             "Kids",
             "Children"
           ]
-        }
+        },
+        "familySafe": false,
+        "ignoreGenreLocks": true
+      }
+    },
+    {
+      "id": 10,
+      "number": 10,
+      "name": "AFTER DARK",
+      "colorHex": "#7B2CBF",
+      "category": "late-night",
+      "minItems": 5,
+      "rules": {
+        "catchAll": true,
+        "type": "movie",
+        "genres": {
+          "include": [
+            "Comedy"
+          ]
+        },
+        "contentRatings": [
+          "R",
+          "NC-17",
+          "X",
+          "NR",
+          "TV-MA",
+          "18",
+          "18+",
+          "CA-18A",
+          "CA-R",
+          "CA-18+"
+        ]
       }
     },
     {
       "id": 130,
-      "number": 10,
+      "number": 11,
       "name": "HOLIDAZE",
       "colorHex": "#C41E3A",
       "category": "seasonal",
@@ -535,7 +462,7 @@
     },
     {
       "id": 413,
-      "number": 11,
+      "number": 12,
       "name": "CHRISTMAS TV",
       "colorHex": "#27AE60",
       "category": "seasonal",
@@ -565,7 +492,7 @@
     },
     {
       "id": 141,
-      "number": 12,
+      "number": 13,
       "name": "FRIGHT NIGHT",
       "colorHex": "#8B0000",
       "category": "seasonal",
@@ -580,7 +507,7 @@
     },
     {
       "id": 131,
-      "number": 13,
+      "number": 14,
       "name": "SCREAM KIDS",
       "colorHex": "#FF8C00",
       "category": "seasonal",

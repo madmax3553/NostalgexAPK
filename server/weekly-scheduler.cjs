@@ -498,6 +498,8 @@ function assignHomeChannels(tvChannels, poolsByChannel) {
   const seriesChannels = new Map();
   const seriesStats = new Map();
   for (const ch of tvChannels) {
+    // A seasonal channel carries single episodes of a series, so it is never that series's home.
+    if (ch.category === 'seasonal') continue;
     for (const item of poolsByChannel.get(ch.id) || []) {
       if (item.type !== 'episode') continue;
       const key = item.seriesId || normalizeTitle(item.title);
@@ -551,11 +553,10 @@ function buildBroadcastWeek({
 
   const staticChannels = config.channels.filter((c) => !seasonalMemberIds.has(c.id));
   const poolsByChannel = new Map();
+  const poolOptions = { exclusiveRules: config.exclusiveRules, manifest: memberships };
   for (const ch of staticChannels) {
-    const pool = filter.filterPool(eligibleItems, ch, {
-      exclusiveRules: config.exclusiveRules, manifest: memberships,
-    }).items;
-    poolsByChannel.set(ch.id, pool);
+    if (ch.rules?.catchAll) continue;
+    poolsByChannel.set(ch.id, filter.filterPool(eligibleItems, ch, poolOptions).items);
   }
 
   const activeChannels = [...staticChannels];
@@ -565,7 +566,7 @@ function buildBroadcastWeek({
     const seen = new Set();
     const combined = [];
     for (const m of members) {
-      for (const it of filter.filterPool(eligibleItems, m, { exclusiveRules: config.exclusiveRules, manifest: memberships }).items) {
+      for (const it of filter.filterPool(eligibleItems, m, poolOptions).items) {
         if (!seen.has(it.id)) { seen.add(it.id); combined.push(it); }
       }
     }
@@ -581,6 +582,11 @@ function buildBroadcastWeek({
       activeChannels.push(def);
       poolsByChannel.set(def.id, combined);
     }
+  }
+  for (const ch of staticChannels) {
+    if (!ch.rules?.catchAll) continue;
+    const others = activeChannels.filter((c) => c.id !== ch.id).map((c) => poolsByChannel.get(c.id) || []);
+    poolsByChannel.set(ch.id, filter.catchAllPool(eligibleItems, ch, others, poolOptions));
   }
   activeChannels.sort((a, b) => a.number - b.number);
 
@@ -690,6 +696,7 @@ function buildBroadcastWeek({
   const primeUsedThisWeek = new Map(); // channelId -> Set<itemId>
   const movieAiredCount = new Map(); // channelId -> Map<movieId, count>
   const seriesAiredCount = new Map(); // channelId -> Map<seriesKey, count>
+  const airedSeconds = new Map(); // channelId -> { movie, episode }, for channels that carry both
   const daysOutput = []; // [{ channelId, dayKey, blocks }]
   const weekDates = Array.from({ length: 7 }, (_, i) => addDays(weekStartDate, i));
 
@@ -725,6 +732,35 @@ function buildBroadcastWeek({
       const orderedSeriesKeys = [...homeKeys, ...rerunKeys];
       const stripMap = stripsByChannel.get(ch.id) || new Map();
 
+      // A channel that holds only some episodes of a series (a holiday channel) airs those
+      // episodes, on its own cursor, and leaves the series's place everywhere else alone.
+      const partialUnits = new Map();
+      for (const key of chSeriesKeys) {
+        const held = pool.filter((i) => i.type === 'episode' && (i.seriesId || normalizeTitle(i.title)) === key);
+        if (held.length < (seriesEpisodes.get(key) || []).length) {
+          held.sort((a, b) => (a.season ?? 999) - (b.season ?? 999) || (a.episode ?? 999) - (b.episode ?? 999) || a.id.localeCompare(b.id));
+          partialUnits.set(key, held.map((ep) => [ep]));
+        }
+      }
+      const unitsFor = (key) => partialUnits.get(key) || seriesUnits.get(key);
+      const cursorKey = (key) => (partialUnits.has(key) ? `${key}@${ch.id}` : key);
+
+      // Films and series on one channel share airtime in proportion to how much of each it holds.
+      const isMixed = movies.length > 0 && chSeriesKeys.length > 0;
+      const poolSeconds = { movie: 0, episode: 0 };
+      for (const i of pool) poolSeconds[i.type] += i.duration * 60;
+      if (!airedSeconds.has(ch.id)) airedSeconds.set(ch.id, { movie: 0, episode: 0 });
+      const aired = airedSeconds.get(ch.id);
+      const filmsAreBehind = () => aired.movie / poolSeconds.movie <= aired.episode / poolSeconds.episode;
+      const nextStripStart = (atUnix) => {
+        for (const hour of [...stripMap.keys()].sort((a, b) => a - b)) {
+          if (airedStripsToday.has(hour)) continue;
+          const start = localDateTimeUnix(dayKey, hour, timeZone);
+          if (start > atUnix) return start;
+        }
+        return dayEnd;
+      };
+
       const blocks = [];
       let cursor = dayStart;
       let lastMovieId = null;
@@ -759,6 +795,7 @@ function buildBroadcastWeek({
           cur += dur;
         }
         recordInterval(ident, startUnix, cur, ch.id);
+        aired[item.type] += dur;
         airedTodayOnChannel.get(ch.id).add(ident);
         if (daypartOf(startUnix, timeZone) === 'prime') primeUsedThisWeek.get(ch.id).add(item.id);
         if (mId) {
@@ -908,7 +945,7 @@ function buildBroadcastWeek({
         return toUnix;
       }
 
-      function pickMovie(atUnix, dp) {
+      function pickMovie(atUnix, dp, latestEnd = dayEnd) {
         if (!movies.length) return null;
         const counts = movieAiredCount.get(ch.id);
         const primeUsed = primeUsedThisWeek.get(ch.id);
@@ -918,7 +955,7 @@ function buildBroadcastWeek({
             return { m, total, fit: clockFitScore(atUnix + total, 'movie', dp) };
           })
           .filter(({ m, total }) => {
-            if (atUnix + total > dayEnd) return false;
+            if (atUnix + total > latestEnd) return false;
             const mId = movieIdentity(m);
             if (mId === lastMovieId && atUnix - lastMovieEnd < 300) return false;
             if (overlapsStation(contentIdentity(m), atUnix, atUnix + total, ch.id)) return false;
@@ -958,12 +995,12 @@ function buildBroadcastWeek({
         const interEpBreak = baseDur <= 26 ? 60 : 60;
         const maxPack = baseDur <= 15 ? 5 : baseDur <= 26 ? 3 : (baseDur >= 36 && baseDur <= 45) ? 2 : 1;
         const maxSpan = baseDur <= 15 ? 3600 : baseDur <= 26 ? 4320 : 5400;
-        const startIdx = getCursor(seriesKey, dp);
+        const startIdx = getCursor(cursorKey(seriesKey), dp);
         const options = [];
         const eps = [unit[0]];
         for (let k = 1; k <= maxPack; k++) {
           if (k > 1) {
-            const nextUnit = seriesUnits.get(seriesKey)[(startIdx + k - 1) % unitCount];
+            const nextUnit = unitsFor(seriesKey)[(startIdx + k - 1) % unitCount];
             if (!nextUnit || nextUnit.length > 1) break;
             const d = nextUnit[0].duration;
             if (baseDur <= 15 && d > 15) break;
@@ -997,9 +1034,9 @@ function buildBroadcastWeek({
 
         // Try Daily Strip first when aligned near the top of its strip hour
         if (stripCandidate) {
-          const units = seriesUnits.get(stripCandidate);
+          const units = unitsFor(stripCandidate);
           if (units && units.length) {
-            const idx = getCursor(stripCandidate, dp);
+            const idx = getCursor(cursorKey(stripCandidate), dp);
             const unit = units[idx % units.length];
             const pack = buildBestPack(stripCandidate, unit, units.length, atUnix, dp);
             if (pack) {
@@ -1020,9 +1057,9 @@ function buildBroadcastWeek({
           const viable = [];
           for (const { sk, offset } of candidates) {
             if (!allowSameSeries && sk === lastSeriesKey) continue;
-            const units = seriesUnits.get(sk);
+            const units = unitsFor(sk);
             if (!units || !units.length) continue;
-            const idx = getCursor(sk, dp);
+            const idx = getCursor(cursorKey(sk), dp);
             const unit = units[idx % units.length];
             const pack = buildBestPack(sk, unit, units.length, atUnix, dp);
             if (!pack) continue;
@@ -1054,8 +1091,15 @@ function buildBroadcastWeek({
         const plannedMovieStart = moviePlan.startUnix;
         const plannedTvStart = tvPlan.startUnix;
         const dp = daypartOf(isTvChannel ? plannedTvStart : plannedMovieStart, timeZone);
-        if (!isTvChannel || (movies.length > 0 && orderedSeriesKeys.length === 0)) {
-          const movie = pickMovie(plannedMovieStart, dp);
+        let filmTurn = null;
+        if (isMixed && filmsAreBehind()) {
+          const local = zonedParts(plannedMovieStart, timeZone);
+          const movieDp = daypartOf(plannedMovieStart, timeZone);
+          const stripDue = movieDp === 'prime' && local.minute <= 15 && stripMap.has(local.hour) && !airedStripsToday.has(local.hour);
+          if (!stripDue) filmTurn = pickMovie(plannedMovieStart, movieDp, nextStripStart(plannedMovieStart));
+        }
+        if (!isTvChannel || (movies.length > 0 && orderedSeriesKeys.length === 0) || filmTurn) {
+          const movie = filmTurn || pickMovie(plannedMovieStart, dp);
           if (!movie) break;
           const mDur = itemRuntimeSeconds(movie, plannedMovieStart, dayStart, 'movie', true);
           if (blocks.length > 0) {
@@ -1101,7 +1145,7 @@ function buildBroadcastWeek({
             }
             cursor = emitItem(ep, cursor, 'episode', allowMid);
           }
-          for (let u = 0; u < unitsConsumed; u++) advanceCursor(seriesKey, dp, unitCount);
+          for (let u = 0; u < unitsConsumed; u++) advanceCursor(cursorKey(seriesKey), dp, unitCount);
           const sCounts = seriesAiredCount.get(ch.id);
           sCounts.set(seriesKey, (sCounts.get(seriesKey) || 0) + 1);
           lastSeriesKey = seriesKey;
