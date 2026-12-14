@@ -26,6 +26,7 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
     private var index = 0
     private var firstRow = 0
     private var slotOffset = 0
+    private var okDown = false
     private var lastInput = SystemClock.elapsedRealtime()
     private var lastFrame = lastInput
     private var crawlRows = 0f
@@ -116,17 +117,13 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
                 reveal = GuideNav.Reveal.UP
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> { index = GuideNav.next(index, channels.size); reveal = GuideNav.Reveal.DOWN }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (slotOffset > -2) {
-                    slotOffset -= 1
-                    invalidate()
-                } else {
-                    openSettings()
-                }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { slotOffset = (slotOffset - 1).coerceAtLeast(-2); invalidate(); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { slotOffset = (slotOffset + 1).coerceAtMost(44); invalidate(); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                // A press tunes when the key comes back up. Holding it opens Settings instead.
+                if (event.repeatCount == 0) { okDown = true; event.startTracking() }
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { slotOffset = (slotOffset + 1).coerceAtMost(44); invalidate(); return true }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { tune(channels[index]); return true }
             else -> return super.onKeyDown(keyCode, event)
         }
         keepVisible(reveal)
@@ -134,6 +131,23 @@ class GuideGrid(context: Context, private val selected: (ChannelRuntime) -> Unit
         invalidate()
         return true
     }
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isOk(keyCode) || !okDown) return super.onKeyLongPress(keyCode, event)
+        okDown = false
+        openSettings()
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isOk(keyCode)) return super.onKeyUp(keyCode, event)
+        val pressed = okDown && !event.isCanceled
+        okDown = false
+        if (pressed && channels.isNotEmpty()) tune(channels[index])
+        return true
+    }
+
+    private fun isOk(keyCode: Int) = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
 
     private fun keepVisible(reveal: GuideNav.Reveal) {
         firstRow = GuideNav.firstRowFor(index, firstRow, channels.size, reveal)

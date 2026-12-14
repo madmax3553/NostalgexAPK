@@ -3,6 +3,21 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (0.1.42: Settings on a held OK, and OK returns to live)
+
+**Why.** Settings opened on the third Left press, after the guide had scrolled back an hour, so reaching it meant passing through the catch-up window. And after a catch-up show, OK on the same channel's current programme went fullscreen on the catch-up instead of tuning live, leaving the SYNC LIVE pill as the only way back. Both were read in the code and reported from a TV; neither was reproduced under a debugger.
+
+**Shipped.** Nothing installed. StaticGroot 0.1.42 (43) builds from master.
+
+**Changed.**
+- Holding OK in the guide opens Settings. A short press tunes, now on release instead of on press, so the two can be told apart. The Menu key still opens Settings.
+- Left only moves through time, and stops at one hour back.
+- While a catch-up show is playing, OK on a programme at or after the now-line tunes that channel live.
+- The pill in the guide's header reads HOLD OK: SETTINGS.
+- The pill button style moved to `PillButton.kt` so other screens can use it. A held OK no longer presses a pill or a Settings row repeatedly, which matters now that Settings opens under a held key.
+
+**Verified.** The app builds. Not run on a TV: the long press, the release-to-tune timing and the return to live are all untested.
+
 ## 2026-12-13 (0.1.41: a Settings row to test the offline screen)
 
 **Changed.** Settings has a "Test offline screen" row (service on only), because the real screen can only be reached by stopping the service. In a test the timed rechecks are made to fail so the backoff can be watched, Retry checks the service for real, and Back or a successful Retry returns to the guide. StaticGroot 0.1.41 (42) builds.

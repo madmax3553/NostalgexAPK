@@ -109,7 +109,7 @@ class GuideActivity : Activity() {
         }
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         nav.addView(GrootLogoView(this), LinearLayout.LayoutParams(0, dp(72), 1f))
-        settings = makePillButton("◀ SETTINGS") { showSettings(focused?.id) }.apply {
+        settings = makePillButton("HOLD OK: SETTINGS") { showSettings(focused?.id) }.apply {
             setOnKeyListener { _, key, event ->
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_BACK)
@@ -162,7 +162,8 @@ class GuideActivity : Activity() {
                     return@GuideGrid
                 }
             }
-            if (playback.channel?.id == ch.id && (playback.player.isPlaying || playback.entry?.block?.isBumper == true)) setFullscreen(true)
+            if (playback.catchUpMode) { playback.tune(ch, force = true); showInfo() }
+            else if (playback.channel?.id == ch.id && (playback.player.isPlaying || playback.entry?.block?.isBumper == true)) setFullscreen(true)
             else { playback.tune(ch, force = true); showInfo() }
         }, { showSettings(focused?.id) })
         grid.displayTimeZone = displaySettings.displayTimeZone(AppSession.stationZone)
@@ -766,7 +767,8 @@ class GuideActivity : Activity() {
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
                 ) {
-                    onClick(valueView)
+                    // Settings opens on a held OK. The repeats of that hold must not press the first row.
+                    if (event.repeatCount == 0) onClick(valueView)
                     true
                 } else false
             }
@@ -986,34 +988,8 @@ class GuideActivity : Activity() {
     private fun showCompanionSettings() =
         ScheduleServiceDialog.show(this, AppSession.client?.serverUrl.orEmpty())
 
-    private fun makePillButton(textValue: String, onClick: (TextView) -> Unit): TextView = TextView(this).apply {
-        text = textValue
-        textSize = 13f
-        typeface = resources.getFont(R.font.dmmono_regular)
-        gravity = Gravity.CENTER
-        isFocusable = true
-        isFocusableInTouchMode = true
-        setPadding(dp(14), dp(9), dp(14), dp(9))
-        fun applyFocusStyle(focused: Boolean) {
-            setTextColor(if (focused) Color.rgb(255, 229, 0) else GrootBrand.CYAN)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(if (focused) 0xFF1A2234.toInt() else GrootBrand.SURFACE)
-                setStroke(dp(if (focused) 2 else 1), if (focused) GrootBrand.CYAN else 0x4429F2FF)
-            }
-        }
-        applyFocusStyle(false)
-        setOnFocusChangeListener { _, hasFocus -> applyFocusStyle(hasFocus) }
-        setOnClickListener { onClick(this) }
-        setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-            ) {
-                onClick(this)
-                true
-            } else false
-        }
-    }
+    private fun makePillButton(textValue: String, onClick: (TextView) -> Unit): TextView =
+        pillButton(this, textValue, onClick)
 
     private fun label(value: String, size: Float, colour: Int, accent: Boolean = false) = TextView(this).apply {
         text = value; textSize = size; setTextColor(colour)
