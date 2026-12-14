@@ -5,7 +5,11 @@ Commits carry the detail of *what*; this carries the *why*.
 
 ## 2026-12-13 (0.1.41: a Settings row to test the offline screen)
 
-**Changed.** Settings has a "Test offline screen" row (service on only), because the real screen can only be reached by stopping the service. In a test the timed rechecks are made to fail so the backoff can be watched, Retry checks the service for real, and Back or a successful Retry returns to the guide. StaticGroot 0.1.41 (42) builds; not installed, the test TV has 0.1.40 (41).
+**Changed.** Settings has a "Test offline screen" row (service on only), because the real screen can only be reached by stopping the service. In a test the timed rechecks are made to fail so the backoff can be watched, Retry checks the service for real, and Back or a successful Retry returns to the guide. StaticGroot 0.1.41 (42) builds.
+
+**Shipped.** 0.1.41 (42) debug build installed on the Sony Android TV (from 0.1.40) and on one Fire TV Stick (AFTMA08C15, from 0.1.39). Both launched from their saved snapshot and read 11 channels at generation 6 from the service: 2.1 s to the guide on the Sony, 3.5 s on the Fire TV Stick, which had been building its own days until this install. A second Fire TV Stick was not updated: it refused the debug connection as unauthorized.
+
+**Not verified.** Nobody has opened the "Test offline screen" row yet, and neither TV's picture was looked at after this install; the evidence is the launch log.
 
 ## 2026-12-13 (0.1.40 installed on one TV)
 
