@@ -18,17 +18,20 @@ Commits carry the detail of *what*; this carries the *why*.
 - New channel 10, AFTER DARK, is a catch-all: adult-rated comedies plus every title no other on-air channel carries that week. Seasonal channels moved to numbers 11 to 14 to make room.
 - Three new rule keys, read by the JS filter and the Kotlin filter: `familySafe`, `ignoreGenreLocks`, `catchAll`. The Swift app does not read them.
 - Scheduler: a channel holding both films and series now shares airtime in proportion to the hours of each. Before, it always picked a series, so a mixed channel aired almost no films (TOONS: 4 film airings in a test week, now 32).
+- Scheduler: films are picked least-recently-aired first across the whole station, by broadcast day, with clock fit as the tie-break. Before, picking was per channel and favoured clock fit: in five stored days 53 of 191 films never aired while 9 aired four or more times. In the test week every one of 210 films aired, 194 of them one to three times.
+- Scheduler: seasonal channels are packed first each day, so they get first pick of their few titles.
 - Scheduler: a seasonal channel airs only the episodes it holds, on its own cursor, and is never a series's Home Channel. Before, it would have played those series from wherever their cursor stood.
 
 **Verified.** A test week built on this machine from the test library: 11 channels, 77 channel-days, 0 gaps between blocks, 0 titles on two channels at once, longest break 300 s, every day starting at 09:00 UTC (03:00 at UTC-6). The Android app builds. Not run on a TV or on the schedule service.
 
 **Half-done.**
-- Film picking is still uneven: on AFTER DARK one documentary aired 9 times in the test week while 39 films aired at all. Least-recently-aired picking with a 30-day history is the next change.
+- The last slot of the broadcast day (about 02:00) only fits a very short title, so the same few 28 to 45 minute items fill it most nights: one aired 8 times on AFTER DARK in the test week. Not addressed.
+- The 30-day film history is returned by the scheduler but the schedule service does not store it yet, so it only spans one build until the service change lands.
 - HOLIDAZE has 5 films and 12 episodes, so it repeats heavily (one film 12 times in the test week). Accepted for now; the fix is more holiday titles.
 - The schedule service still accepts days from TVs, and a rebuild does not yet replace the channel list, so the three old generated channels are still on the server.
 - `index.html`'s generated lineup was already out of step with `channels.json` before this change and was not re-rendered.
 
-**Next.** Least-recently-aired film picking; the schedule service as the only builder of the schedule, with a rebuild that replaces the channel list; then the app (station clock, offline screen). Redeploy the schedule service once the service changes land, not before.
+**Next.** The schedule service as the only builder of the schedule, with a rebuild that replaces the channel list; then the app (station clock, offline screen). Redeploy the schedule service once the service changes land, not before.
 
 ## 2026-12-10 (Hybrid hour-seeking scheduler, 5-minute break cap, Android Shorts loading)
 

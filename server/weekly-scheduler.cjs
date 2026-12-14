@@ -18,6 +18,7 @@ const MID_BREAK_SECONDS = 60;
 const DAY_START_HOUR = 3;
 const PRUNE_CUTOFF_DAYS = 7;
 const LEAVING_SOON_MAX_DAYS = 21;
+const FILM_HISTORY_DAYS = 30;
 
 function resolveRepoFile(relPath) {
   const local = path.join(__dirname, path.basename(relPath));
@@ -540,6 +541,7 @@ function buildBroadcastWeek({
   timeZone = 'America/Edmonton',
   lifecycle = null,
   cursors = {},
+  filmHistory = {},
 }) {
   const filter = loadChannelFilter();
   const { config, memberships } = loadChannelConfig();
@@ -693,8 +695,17 @@ function buildBroadcastWeek({
 
   // Per-channel week tracking for Prime variety & balanced rotation
   const itemById = new Map(eligibleItems.map((it) => [it.id, it]));
-  const primeUsedThisWeek = new Map(); // channelId -> Set<itemId>
-  const movieAiredCount = new Map(); // channelId -> Map<movieId, count>
+  // When each film last aired anywhere on the station, carried in from earlier weeks, so the
+  // film that has waited longest goes first on every channel that holds it.
+  const weekStartUnix = localDateTimeUnix(weekStartDate, DAY_START_HOUR, timeZone);
+  const filmLastAired = new Map(Object.entries(filmHistory || {}));
+  const lastAiredDay = (identity) => {
+    const at = filmLastAired.get(identity);
+    return at == null ? -Infinity : Math.floor((at - weekStartUnix) / 86400);
+  };
+  // Seasonal channels are packed first each day, so they get first pick of their few titles.
+  const buildOrder = [...activeChannels].sort((a, b) =>
+    (a.category === 'seasonal' ? 0 : 1) - (b.category === 'seasonal' ? 0 : 1) || a.number - b.number);
   const seriesAiredCount = new Map(); // channelId -> Map<seriesKey, count>
   const airedSeconds = new Map(); // channelId -> { movie, episode }, for channels that carry both
   const daysOutput = []; // [{ channelId, dayKey, blocks }]
@@ -716,11 +727,9 @@ function buildBroadcastWeek({
     const dayEnd = localDateTimeUnix(addDays(dayKey, 1), DAY_START_HOUR, timeZone);
     const airedTodayOnChannel = new Map(); // channelId -> Set<identity>
 
-    for (const ch of activeChannels) {
+    for (const ch of buildOrder) {
       const pool = poolsByChannel.get(ch.id) || [];
       if (!pool.length) continue;
-      if (!primeUsedThisWeek.has(ch.id)) primeUsedThisWeek.set(ch.id, new Set());
-      if (!movieAiredCount.has(ch.id)) movieAiredCount.set(ch.id, new Map());
       if (!seriesAiredCount.has(ch.id)) seriesAiredCount.set(ch.id, new Map());
       airedTodayOnChannel.set(ch.id, new Set());
 
@@ -797,12 +806,10 @@ function buildBroadcastWeek({
         recordInterval(ident, startUnix, cur, ch.id);
         aired[item.type] += dur;
         airedTodayOnChannel.get(ch.id).add(ident);
-        if (daypartOf(startUnix, timeZone) === 'prime') primeUsedThisWeek.get(ch.id).add(item.id);
         if (mId) {
           lastMovieId = mId;
           lastMovieEnd = cur;
-          const map = movieAiredCount.get(ch.id);
-          map.set(mId, (map.get(mId) || 0) + 1);
+          filmLastAired.set(mId, startUnix);
         }
         return cur;
       }
@@ -947,8 +954,6 @@ function buildBroadcastWeek({
 
       function pickMovie(atUnix, dp, latestEnd = dayEnd) {
         if (!movies.length) return null;
-        const counts = movieAiredCount.get(ch.id);
-        const primeUsed = primeUsedThisWeek.get(ch.id);
         const ranked = movies
           .map((m) => {
             const total = itemRuntimeSeconds(m, atUnix, dayStart, 'movie', true);
@@ -965,16 +970,12 @@ function buildBroadcastWeek({
             const aOver = overlapsStation(contentIdentity(a.m), atUnix, atUnix + a.total) ? 1 : 0;
             const bOver = overlapsStation(contentIdentity(b.m), atUnix, atUnix + b.total) ? 1 : 0;
             if (aOver !== bOver) return aOver - bOver;
-            if (dp === 'prime') {
-              const aUsed = primeUsed.has(a.m.id) ? 1 : 0;
-              const bUsed = primeUsed.has(b.m.id) ? 1 : 0;
-              if (aUsed !== bUsed) return aUsed - bUsed;
-            }
-            const aCnt = counts.get(movieIdentity(a.m)) || 0;
-            const bCnt = counts.get(movieIdentity(b.m)) || 0;
-            if (Math.abs(aCnt - bCnt) >= 2) return aCnt - bCnt;
+            // Least recently aired first, by broadcast day. Films last seen on the same day
+            // are ordered by how well they land on the clock.
+            const aDay = lastAiredDay(movieIdentity(a.m));
+            const bDay = lastAiredDay(movieIdentity(b.m));
+            if (aDay !== bDay) return aDay - bDay;
             if (a.fit !== b.fit) return a.fit - b.fit;
-            if (aCnt !== bCnt) return aCnt - bCnt;
             return seededHash(`${dayKey}|${ch.id}|${a.m.id}`) - seededHash(`${dayKey}|${ch.id}|${b.m.id}`);
           });
         return ranked[0]?.m || null;
@@ -1191,6 +1192,7 @@ function buildBroadcastWeek({
     channels: activeChannels,
     days: daysOutput,
     cursors: nextCursors,
+    filmHistory: Object.fromEntries([...filmLastAired].filter(([, at]) => at >= weekStartUnix - FILM_HISTORY_DAYS * 86400)),
     strips: stripHighlights,
     leavingSoon: lc.leavingSoon,
     comingSoon: lc.comingSoon,
