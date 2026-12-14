@@ -3,6 +3,22 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (0.1.43: the offline screen's clock is part of the test pattern)
+
+**Why.** On a TV the first offline screen looked bolted on: the clock and message sat in a boxed panel with stock Android buttons over the clip, and the clip changed card every 20 seconds, which was irritating to look at.
+
+**Shipped.** Nothing installed. StaticGroot 0.1.43 (44) builds from master, 9.5 MB. The TVs that were updated have 0.1.41 (42).
+
+**Changed.**
+- Both cards now share the same furniture in the same place: a GROOT ident disc with an empty clock window, an empty caption plate under it, and a clear strip along the bottom. The app draws the time into the window and the status into the plate, in the clip's own 1280x720 coordinates, so they read as part of the pattern on either card. The positions live in `scripts/make-offline-clip.sh` and `OfflineActivity.kt` and must match.
+- The buttons are the app's pill buttons, floating in the clear strip with the countdown beside them. No panel.
+- Each card holds for 5 minutes instead of 20 seconds, with the tone over the first 3 seconds of each. The clip is 10 minutes, 10 fps, one keyframe every 30 seconds: 1.27 MB against 171 KB before.
+- The colour bars are drawn by the script now, not by ffmpeg's generator, so the furniture can be placed on them.
+
+**Verified.** The app builds. The clip was measured: tone at about -34 dB in the first 3 s of each card, silence (-91 dB) for the other 290 s. The text placement was checked by drawing the same strings at the same coordinates onto frames taken from the clip on a computer. It has not been seen on a TV, where the player's scaling and the real font metrics decide whether the text sits inside the plates.
+
+**Next.** Install on a TV and open Settings, Test offline screen. Check the clock sits in its window on both cards, and that the pills take focus.
+
 ## 2026-12-13 (0.1.42: Settings on a held OK, and OK returns to live)
 
 **Why.** Settings opened on the third Left press, after the guide had scrolled back an hour, so reaching it meant passing through the catch-up window. And after a catch-up show, OK on the same channel's current programme went fullscreen on the catch-up instead of tuning live, leaving the SYNC LIVE pill as the only way back. Both were read in the code and reported from a TV; neither was reproduced under a debugger.

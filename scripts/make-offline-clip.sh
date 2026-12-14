@@ -23,8 +23,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/android/app/src/main/res/raw/offline_clip.mp4"
 FONT="$ROOT/android/app/src/main/res/font/vt323_regular.ttf"
-SECONDS_PER_CARD=20
+SECONDS_PER_CARD=300
 TONE_SECONDS=3
+FRAME_RATE=10
 DRY_RUN=0
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -35,9 +36,14 @@ usage() {
     cat <<EOF
 Usage: $(basename "${BASH_SOURCE[0]}") [-n] [-o FILE] [-h]
 
-Draws a monoscope-style test card with the GROOT mark, then SMPTE colour bars, each for
+Draws two test cards, a monoscope-style card and colour bars, and holds each for
 ${SECONDS_PER_CARD} seconds, with a 1 kHz tone over the first ${TONE_SECONDS} seconds of each.
 Everything is generated here; nothing is downloaded.
+
+Both cards carry the same furniture in the same place: the GROOT ident disc with an empty
+clock window, an empty caption plate under it, and a clear strip along the bottom. The app
+draws the time and its status into those blanks (OfflineActivity.kt), so the positions in
+draw_cards and in that file must match.
 
   -o FILE  write the clip to FILE (default: the app's res/raw/offline_clip.mp4)
   -n       dry run: say what would be written and stop
@@ -49,60 +55,89 @@ require() {
     command -v "$1" >/dev/null 2>&1 || { echo "missing dependency: $1" >&2; exit 1; }
 }
 
-draw_test_card() {
-    python3 - "$1" "$FONT" <<'PY'
+draw_cards() {
+    python3 - "$1" "$2" "$FONT" <<'PY'
 import math
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-out, font_path = sys.argv[1], sys.argv[2]
+card_path, bars_path, font_path = sys.argv[1:4]
 W, H = 1280, 720
+CX, CY = 640, 335          # centre of the ident disc; the clock is drawn at CY
+STRIP = 640                # below this the frame is left clear for the app's buttons
 BG, INK, GREY = (16, 18, 20), (232, 232, 232), (110, 116, 122)
-BLUE, CYAN = (94, 161, 255), (94, 241, 255)
-img = Image.new("RGB", (W, H), BG)
-d = ImageDraw.Draw(img)
-cx, cy = W // 2, H // 2
+BLUE, CYAN, PLATE = (94, 161, 255), (94, 241, 255), (6, 7, 8)
 
-for x in range(0, W + 1, 80):
-    d.line([(x, 0), (x, H)], fill=(40, 44, 50), width=1)
-for y in range(0, H + 1, 80):
-    d.line([(0, y), (W, y)], fill=(40, 44, 50), width=1)
 
-for corner_x, corner_y in ((150, 130), (W - 150, 130), (150, H - 130), (W - 150, H - 130)):
-    for r in (90, 60, 30):
-        d.ellipse([corner_x - r, corner_y - r, corner_x + r, corner_y + r], outline=GREY, width=2)
-    d.line([(corner_x - 100, corner_y), (corner_x + 100, corner_y)], fill=GREY, width=1)
-    d.line([(corner_x, corner_y - 100), (corner_x, corner_y + 100)], fill=GREY, width=1)
+def font(size):
+    return ImageFont.truetype(font_path, size)
 
-for r in (300, 250):
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=INK, width=3)
-for i in range(48):
-    a = math.radians(i * 7.5)
-    r0 = 250 if i % 2 == 0 else 268
-    d.line([(cx + r0 * math.cos(a), cy + r0 * math.sin(a)), (cx + 300 * math.cos(a), cy + 300 * math.sin(a))],
-           fill=INK, width=2)
-for i in range(24):
-    a0 = i * 15
-    if i % 2 == 0:
-        d.pieslice([cx - 240, cy - 240, cx + 240, cy + 240], a0, a0 + 15, fill=(52, 58, 66))
-d.ellipse([cx - 150, cy - 150, cx + 150, cy + 150], fill=BG, outline=INK, width=3)
 
-steps = 10
-for i in range(steps):
-    v = int(255 * i / (steps - 1))
-    d.rectangle([cx - 400 + i * 80, H - 70, cx - 400 + (i + 1) * 80, H - 34], fill=(v, v, v))
-d.rectangle([cx - 400, H - 70, cx + 400, H - 34], outline=GREY, width=1)
+def centred(d, text, y, size, fill):
+    f = font(size)
+    d.text((CX - d.textlength(text, font=f) / 2, y), text, font=f, fill=fill)
 
-title = ImageFont.truetype(font_path, 96)
-small = ImageFont.truetype(font_path, 34)
-text = "GROOT"
-w = d.textlength(text, font=title)
-d.text((cx - w / 2 + 3, cy - 64 + 3), text, font=title, fill=(20, 40, 70))
-d.text((cx - w / 2, cy - 64), text, font=title, fill=BLUE)
-sub = "STATICGROOT TELEVISION"
-w = d.textlength(sub, font=small)
-d.text((cx - w / 2, cy + 34), sub, font=small, fill=CYAN)
-img.save(out)
+
+def furniture(d):
+    """The parts both cards share. The two plates are left empty for the app."""
+    d.ellipse([CX - 185, CY - 185, CX + 185, CY + 185], fill=BG, outline=INK, width=3)
+    centred(d, "GROOT", CY - 147, 84, (20, 40, 70))
+    centred(d, "GROOT", CY - 150, 84, BLUE)
+    d.rounded_rectangle([CX - 150, CY - 45, CX + 150, CY + 45], radius=8, fill=PLATE, outline=GREY, width=2)
+    centred(d, "STATICGROOT TELEVISION", CY + 62, 28, CYAN)
+    d.rounded_rectangle([CX - 235, CY + 200, CX + 235, CY + 262], radius=8, fill=PLATE, outline=INK, width=2)
+
+
+def monoscope():
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    for x in range(0, W + 1, 80):
+        d.line([(x, 0), (x, H)], fill=(40, 44, 50), width=1)
+    for y in range(0, H + 1, 80):
+        d.line([(0, y), (W, y)], fill=(40, 44, 50), width=1)
+    for x, y in ((150, 130), (W - 150, 130), (150, 540), (W - 150, 540)):
+        for r in (90, 60, 30):
+            d.ellipse([x - r, y - r, x + r, y + r], outline=GREY, width=2)
+        d.line([(x - 100, y), (x + 100, y)], fill=GREY, width=1)
+        d.line([(x, y - 100), (x, y + 100)], fill=GREY, width=1)
+    for x in (262, 990):
+        for i in range(10):
+            v = int(255 * i / 9)
+            d.rectangle([x, 180 + i * 31, x + 28, 211 + i * 31], fill=(v, v, v))
+        d.rectangle([x, 180, x + 28, 490], outline=GREY, width=1)
+    for r in (290, 245):
+        d.ellipse([CX - r, CY - r, CX + r, CY + r], outline=INK, width=3)
+    for i in range(48):
+        a = math.radians(i * 7.5)
+        r0 = 245 if i % 2 == 0 else 263
+        d.line([(CX + r0 * math.cos(a), CY + r0 * math.sin(a)), (CX + 290 * math.cos(a), CY + 290 * math.sin(a))],
+               fill=INK, width=2)
+    for i in range(0, 24, 2):
+        d.pieslice([CX - 237, CY - 237, CX + 237, CY + 237], i * 15, i * 15 + 15, fill=(52, 58, 66))
+    furniture(d)
+    return img
+
+
+def bars():
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    top = [(191, 191, 191), (191, 191, 0), (0, 191, 191), (0, 191, 0), (191, 0, 191), (191, 0, 0), (0, 0, 191)]
+    mid = [(0, 0, 191), BG, (191, 0, 191), BG, (0, 191, 191), BG, (191, 191, 191)]
+    for i in range(7):
+        x0, x1 = round(i * W / 7), round((i + 1) * W / 7)
+        d.rectangle([x0, 0, x1, 520], fill=top[i])
+        d.rectangle([x0, 520, x1, 570], fill=mid[i])
+    for x in range(W):
+        v = int(255 * x / (W - 1))
+        d.line([(x, 570), (x, STRIP)], fill=(v, v, v))
+    d.rectangle([0, STRIP, W, H], fill=BG)
+    d.ellipse([CX - 290, CY - 290, CX + 290, CY + 290], outline=INK, width=3)
+    furniture(d)
+    return img
+
+
+monoscope().save(card_path)
+bars().save(bars_path)
 PY
 }
 
@@ -130,17 +165,19 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-draw_test_card "$work/card.png"
+draw_cards "$work/card.png" "$work/bars.png"
 
+# One keyframe every 30 s keeps the file small (the picture never moves) while still giving a
+# decoder that restarts mid-clip somewhere close to pick up from.
 mkdir -p "$(dirname "$OUT")"
 ffmpeg -hide_banner -loglevel error -y \
-    -loop 1 -framerate 15 -t "$SECONDS_PER_CARD" -i "$work/card.png" \
-    -f lavfi -t "$SECONDS_PER_CARD" -i "smptehdbars=size=1280x720:rate=15" \
-    -f lavfi -t "$total" -i "sine=frequency=1000:sample_rate=44100" \
+    -loop 1 -framerate "$FRAME_RATE" -t "$SECONDS_PER_CARD" -i "$work/card.png" \
+    -loop 1 -framerate "$FRAME_RATE" -t "$SECONDS_PER_CARD" -i "$work/bars.png" \
+    -f lavfi -t "$total" -i "sine=frequency=1000:sample_rate=16000" \
     -filter_complex "[0:v]format=yuv420p,setsar=1[a];[1:v]format=yuv420p,setsar=1[b];[a][b]concat=n=2:v=1:a=0[v];\
 [2:a]volume='if(lt(mod(t,${SECONDS_PER_CARD}),${TONE_SECONDS}),0.12,0)':eval=frame[au]" \
     -map "[v]" -map "[au]" \
-    -c:v libx264 -profile:v main -preset veryslow -crf 30 -g 150 -pix_fmt yuv420p \
-    -c:a aac -b:a 32k -ac 1 -movflags +faststart -t "$total" "$OUT"
+    -c:v libx264 -profile:v main -preset veryslow -crf 28 -g $((FRAME_RATE * 30)) -pix_fmt yuv420p \
+    -c:a aac -b:a 12k -ac 1 -movflags +faststart -t "$total" "$OUT"
 
 echo "wrote $OUT ($(stat -c %s "$OUT") bytes, ${total}s)"

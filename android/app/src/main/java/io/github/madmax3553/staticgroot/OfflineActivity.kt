@@ -1,9 +1,11 @@
 package io.github.madmax3553.staticgroot
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -11,7 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
-import android.widget.Button
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -32,16 +34,22 @@ import java.util.Locale
 
 /**
  * The Offline Screen: what a TV shows when it cannot reach the Schedule Service. A looping test
- * card, the time, and a recheck that backs off from 30 seconds to 30 minutes. The moment the
- * service answers, the app launches again. Nothing is scheduled here: with the service on, a TV
- * never builds its own days (docs/adr/0001).
+ * card with the time and the status drawn into it, and a recheck that backs off from 30 seconds
+ * to 30 minutes. The moment the service answers, the app launches again. Nothing is scheduled
+ * here: with the service on, a TV never builds its own days (docs/adr/0001).
+ *
+ * The clip (scripts/make-offline-clip.sh) leaves three blanks in the same place on both of its
+ * cards: a clock window in the ident disc, a caption plate under it, and a clear strip along
+ * the bottom. [CardOverlay] fills the first two and the buttons sit in the third, so the
+ * positions here and in that script must match.
  */
 class OfflineActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val displaySettings by lazy { DisplaySettings(this) }
+    private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
     private lateinit var player: ExoPlayer
-    private lateinit var clock: TextView
-    private lateinit var message: TextView
+    private lateinit var card: CardOverlay
     private lateinit var countdown: TextView
     private var attempt = 0
     private var nextCheckAt = 0L
@@ -72,36 +80,33 @@ class OfflineActivity : Activity() {
         }
         root.addView(PlayerView(this).apply { useController = false; isFocusable = false; player = this@OfflineActivity.player },
             FrameLayout.LayoutParams(-1, -1))
+        card = CardOverlay(this)
+        root.addView(card, FrameLayout.LayoutParams(-1, -1))
 
-        val accent = resources.getFont(R.font.vt323_regular)
-        val mono = resources.getFont(R.font.dmmono_regular)
-        fun text(size: Float, colour: Int, face: android.graphics.Typeface) = TextView(this).apply {
-            textSize = size; setTextColor(colour); typeface = face; gravity = Gravity.CENTER_HORIZONTAL
+        countdown = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            typeface = resources.getFont(R.font.dmmono_regular)
         }
-        clock = text(64f, GrootBrand.CYAN, accent)
-        message = text(24f, Color.WHITE, accent)
-        countdown = text(15f, Color.LTGRAY, mono)
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val retry = Button(this).apply {
-            text = "Retry now"
-            setOnClickListener { attempt = 0; check(manual = true) }
+        val retry = pillButton(this, "RETRY NOW") { attempt = 0; check(manual = true) }
+        val service = pillButton(this, "SCHEDULE SERVICE") {
+            ScheduleServiceDialog.show(this, SessionStore(this).lastServerUrl())
         }
-        buttons.addView(retry)
-        buttons.addView(Button(this).apply {
-            text = "Schedule Service settings"
-            setOnClickListener { ScheduleServiceDialog.show(this@OfflineActivity, SessionStore(this@OfflineActivity).lastServerUrl()) }
-        })
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(32), dp(14), dp(32), dp(14))
-            background = GradientDrawable().apply { setColor(0xD916181A.toInt()); cornerRadius = dp(10).toFloat() }
-            addView(clock); addView(message); addView(countdown)
-            addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(countdown, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(28) })
+            addView(retry, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+            addView(service)
         }
-        root.addView(panel, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(40)
-        })
+        root.addView(strip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // The strip is the clip's clear band, the bottom ninth of the picture.
+        root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val band = (bottom - top) / 9
+            if (strip.layoutParams.height != band) {
+                strip.layoutParams = FrameLayout.LayoutParams(-1, band, Gravity.BOTTOM)
+            }
+        }
         setContentView(root)
         retry.requestFocus()
         scheduleNext()
@@ -134,14 +139,13 @@ class OfflineActivity : Activity() {
     }
 
     private fun render() {
-        val format = SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
-            timeZone = DisplaySettings(this@OfflineActivity).displayTimeZone(AppSession.stationZone)
-        }
-        clock.text = format.format(Date(StationClock.nowMs()))
-        message.text = if (building) "Building this week's schedule" else "Schedule Service not reachable"
+        timeFormat.timeZone = displaySettings.displayTimeZone(AppSession.stationZone)
+        card.time = timeFormat.format(Date(StationClock.nowMs())).uppercase(Locale.getDefault())
+        card.caption = if (building) "BUILDING THIS WEEK'S SCHEDULE" else "SCHEDULE SERVICE NOT REACHABLE"
+        card.invalidate()
         val left = ((nextCheckAt - SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)
-        val next = if (checking) "Checking…" else "Next check in ${left / 60}:${"%02d".format(left % 60)}"
-        countdown.text = if (testing) "$next  •  TEST: Back returns to the guide" else next
+        val next = if (checking) "CHECKING…" else "NEXT CHECK ${left / 60}:${"%02d".format(left % 60)}"
+        countdown.text = if (testing) "TEST, BACK RETURNS TO THE GUIDE   $next" else next
     }
 
     /**
@@ -189,10 +193,45 @@ class OfflineActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    /** Draws the time and the status into the clip's blank plates, in the clip's own 1280x720 units. */
+    private class CardOverlay(context: Context) : View(context) {
+        var time = ""
+        var caption = ""
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = resources.getFont(R.font.vt323_regular)
+            textAlign = Paint.Align.CENTER
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            // The player fits the clip inside the screen, so find the same rectangle.
+            val scale = minOf(width / CLIP_WIDTH, height / CLIP_HEIGHT)
+            val left = (width - CLIP_WIDTH * scale) / 2
+            val top = (height - CLIP_HEIGHT * scale) / 2
+            fun line(text: String, centreY: Float, room: Float, size: Float, colour: Int) {
+                paint.textSize = size * scale
+                val wide = paint.measureText(text)
+                if (wide > room * scale) paint.textSize *= room * scale / wide
+                paint.color = colour
+                val metrics = paint.fontMetrics
+                canvas.drawText(text, left + CENTRE_X * scale,
+                    top + centreY * scale - (metrics.ascent + metrics.descent) / 2, paint)
+            }
+            line(time, CLOCK_Y, 276f, 78f, GrootBrand.CYAN)
+            line(caption, CAPTION_Y, 446f, 34f, Color.WHITE)
+        }
+    }
+
     companion object {
         const val EXTRA_BUILDING = "building"
         const val EXTRA_TEST = "test"
         /** 30 s, doubling to 30 min, then every 30 min. */
         private val BACKOFF_SECONDS = intArrayOf(30, 60, 120, 240, 480, 960, 1800)
+        private const val CLIP_WIDTH = 1280f
+        private const val CLIP_HEIGHT = 720f
+        private const val CENTRE_X = 640f
+        /** Centre of the clock window in the ident disc. */
+        private const val CLOCK_Y = 335f
+        /** Centre of the caption plate. */
+        private const val CAPTION_Y = 566f
     }
 }
