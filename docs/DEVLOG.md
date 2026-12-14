@@ -3,6 +3,26 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-13 (Handover: where everything stands)
+
+**Shipped.**
+- Schedule service: running on the household server from master, with channel lineup v40 and both on-air weeks rebuilt. Its code has not changed since `96bc0cf`.
+- StaticGroot 0.1.43 (44), debug build: on the Sony Android TV and one Fire TV Stick. A second Fire TV Stick was not updated because it refuses the debug connection, and its version was not read.
+- Everything is committed and pushed. The tree is clean.
+
+**Changed.** A correction to earlier entries: the service's deployment is a compose stack tracked in a private repository. It builds the image from this repository's root with `server/Dockerfile`, sets the Jellyfin address and `STATION_TIMEZONE=America/Edmonton`, reads the token and the Jellyfin key from a git-ignored env file, and reuses the existing data volume. A redeploy is a pull of this repository on the server, then `docker compose up -d --build` in that stack's folder. That command follows from reading the file; the agent did not run it.
+
+**Half-done.**
+- Untested on a TV, or tested only by the owner without a record of what was tried: the offline screen during a real outage, the clock sitting inside its window on both cards, holding OK on a Fire TV remote, tuning on release, the return to live after catch-up, the "Rebuild the schedule" row, the time zone picker, Standalone Mode, a partial library load, and channels 10 and 11 on screen.
+- Open decisions for the owner: the same short can air on two channels at once (the no-duplicates rule covers films and series only); COMEDY still includes the Romance and Family genres, so six films with no Comedy tag air on it.
+- Known and accepted: heavy repeats on HOLIDAZE, TOONS and AFTER DARK; the same few short titles filling the last slot of the day; 11 logged 404s per background pass for days beyond the built weeks.
+- Not done: `index.html`'s generated lineup is out of step with `channels.json`; the Swift app does not read the three new rule keys; whether the web tuner handles a catch-all channel was not checked; dead code with no caller remains (`GenerationReshuffler`, `GeneratedChannelStore`, the franchise planner).
+- The upstream review (chadMueller/Nostalgex at `3a7d793`, three write-ups) lives in a temp folder outside the repository and will be lost at the next reboot. The findings the owner declined for now, so they are not lost with it: fall back from direct play to a server transcode when a file will not decode; cap the player buffer; request `OfficialRating` from Jellyfin, which the app reads but does not ask for; detect slow streams by playhead stalls; auto-advance after a playback failure; send subtitle and audio preferences; restore the 25 tests deleted on 2026-11-02 from git history; make lint's too-new-API check fatal; build Android in CI.
+
+**Next.**
+- Owner: finish testing 0.1.43 on both TVs and report what fails. Accept the debugging prompt on the second Fire TV Stick so it can be updated.
+- Then: the two open decisions above, and the offline screen during a real outage (stop the service container with a TV on the guide, then start it again).
+
 ## 2026-12-13 (0.1.43: the offline screen's clock is part of the test pattern)
 
 **Why.** On a TV the first offline screen looked bolted on: the clock and message sat in a boxed panel with stock Android buttons over the clip, and the clip changed card every 20 seconds, which was irritating to look at.
@@ -139,7 +159,7 @@ Commits carry the detail of *what*; this carries the *why*.
 
 ## 2026-12-13 (Schedule service redeployed, both on-air weeks rebuilt)
 
-**Shipped.** The schedule service from commit `96bc0cf` is running on the household server, deployed by the owner with a compose file kept on that server. `POST /build-week` with an empty body rebuilt the weeks of 2026-12-07 and 2026-12-14 in 11.2 s. No APK was installed: the TVs are still on 0.1.39 (40).
+**Shipped.** The schedule service from commit `96bc0cf` is running on the household server, deployed by the owner with a compose file kept in a private repository. `POST /build-week` with an empty body rebuilt the weeks of 2026-12-07 and 2026-12-14 in 11.2 s. No APK was installed: the TVs are still on 0.1.39 (40).
 
 **Verified on the live service.**
 - Channel list is the 11 new channels, 1 RETRO CINEMA to 11 HOLIDAZE, generation 6. The three generated channels are gone.
@@ -151,7 +171,7 @@ Commits carry the detail of *what*; this carries the *why*.
 - Not checked: what the 0.1.39 app does against the new service. It was not restarted or watched. It may need a restart to pick up the new channel list, and its own day-building is now refused.
 - Repeats on the thin channels are as the test predicted: one HOLIDAZE film aired 31 times in 14 days, one TOONS short 15 times, one AFTER DARK documentary 10 times.
 - COMEDY still includes the Romance and Family genres, so six films with no Comedy tag air on it (Hugo, Flash Gordon, City of Ember and three others). Left as it was; a rule change is the owner's call.
-- The compose file is not in the repository, so the README still describes a hand-run `docker run`.
+- The compose file is tracked in a private repository, not in this one, so the README here still describes a hand-run `docker run`.
 - `server/README.md` told readers to build from `./server`, which cannot work because the image takes files from the repository root. Corrected.
 
 **Next.** App 0.1.40: station clock and display zone, the offline screen, no day-building when the service is on, a library load that skips failures. Then install on one TV and compare its guide with the service's.
