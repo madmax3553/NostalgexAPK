@@ -49,10 +49,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private var requestedChannelId: Int? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val requestedChannel = intent.getIntExtra("channel_id", -1)
-        if (requestedChannel > 0) {
+        if (requestedChannel >= 0) {
+            requestedChannelId = requestedChannel
             DisplaySettings(this).lastChannelId = requestedChannel
         }
         store = SessionStore(this)
@@ -327,7 +330,13 @@ class MainActivity : Activity() {
         AppSession.channels = channels
         AppSession.itemsById = lookup
         val displaySettings = DisplaySettings(this)
-        val selection = runCatching { shared.selection() }.getOrNull() ?: displaySettings.lastChannelId
+        val requested = requestedChannelId
+        val selection = if (requested != null) {
+            runCatching { shared.select(requested) }
+            requested
+        } else {
+            runCatching { shared.selection() }.getOrNull() ?: displaySettings.lastChannelId
+        }
         AppSession.lastChannelId = selection
         if (selection != null) displaySettings.lastChannelId = selection
 
