@@ -51,6 +51,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val requestedChannel = intent.getIntExtra("channel_id", -1)
+        if (requestedChannel > 0) {
+            DisplaySettings(this).lastChannelId = requestedChannel
+        }
         store = SessionStore(this)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
