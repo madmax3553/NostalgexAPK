@@ -844,6 +844,15 @@ class GuideActivity : Activity() {
             showCompanionSettings()
         }
 
+        addRow("Connection route", displaySettings.connectionRoute.label) { valueView ->
+            showConnectionRoute {
+                valueView.text = displaySettings.connectionRoute.label
+                dialog.dismiss()
+                startActivity(Intent(this@GuideActivity, MainActivity::class.java))
+                finish()
+            }
+        }
+
         AppSession.sharedStation?.let { shared ->
             addRow("Rebuild the schedule", "REBUILD") { valueView ->
                 AlertDialog.Builder(this@GuideActivity).setTitle("Rebuild the schedule?")
@@ -987,6 +996,20 @@ class GuideActivity : Activity() {
 
     private fun showCompanionSettings() =
         ScheduleServiceDialog.show(this, AppSession.client?.serverUrl.orEmpty())
+
+    private fun showConnectionRoute(onUpdated: () -> Unit) {
+        val routes = io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.entries
+        val labels = routes.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Connection route")
+            .setSingleChoiceItems(labels, routes.indexOf(displaySettings.connectionRoute)) { dialog, which ->
+                val chosen = routes[which]
+                if (chosen != displaySettings.connectionRoute) {
+                    displaySettings.connectionRoute = chosen
+                    onUpdated()
+                }
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
+    }
 
     private fun makePillButton(textValue: String, onClick: (TextView) -> Unit): TextView =
         pillButton(this, textValue, onClick)

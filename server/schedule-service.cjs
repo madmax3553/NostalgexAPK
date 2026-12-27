@@ -232,6 +232,11 @@ class StationStore {
     return fs.readdirSync(this.directory)
       .find((n) => /^[a-f0-9]{64}$/.test(n) && fs.existsSync(path.join(this.directory, n, 'setup.json'))) || null;
   }
+  resolveStation(station) {
+    if (!/^[a-f0-9]{64}$/.test(station)) throw new Error('Invalid station id');
+    if (fs.existsSync(path.join(this.directory, station, 'setup.json'))) return station;
+    return this.firstStationId() || station;
+  }
 }
 
 function stationZone(store, station) {
@@ -340,7 +345,7 @@ function createServer({ directory, token } = {}) {
         }
         body = JSON.parse(Buffer.concat(chunks).toString());
       }
-      const station = parts[2];
+      const station = store.resolveStation(parts[2]);
       if (parts[3] === 'lifecycle' && parts.length === 4) {
         if (req.method === 'GET') return reply(200, store.lifecycle(station));
         if (req.method === 'POST') return reply(200, store.setLifecycle(station, body));

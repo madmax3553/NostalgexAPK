@@ -78,6 +78,10 @@ class DisplaySettings(private val context: Context) {
         get() = io.github.madmax3553.staticgroot.jellyfin.StreamQuality.fromId(prefs.getString("stream_quality", null))
         set(value) { prefs.edit().putString("stream_quality", value.id).apply() }
 
+    var connectionRoute: io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute
+        get() = io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.fromId(prefs.getString("connection_route", null))
+        set(value) { prefs.edit().putString("connection_route", value.id).apply() }
+
     var timeZone: NorthAmericaTimeZone
         get() = NorthAmericaTimeZone.fromId(prefs.getString("time_zone", null))
         set(value) { prefs.edit().putString("time_zone", value.id).apply() }

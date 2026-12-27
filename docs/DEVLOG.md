@@ -3,6 +3,22 @@
 Why things changed, and what state they were left in. Newest first.
 Commits carry the detail of *what*; this carries the *why*.
 
+## 2026-12-26 (0.1.44: multi-user schedule fallback and connection route preference)
+
+**Shipped.** StaticGroot 0.1.44 (45) debug build compiles cleanly. Earlier in the session, 0.1.43 (44) and Tailscale were installed on a third Fire TV Stick (AFTMA08C15), which revealed the 503 below when signing in with a restricted Jellyfin user. Neither the updated Schedule Service nor 0.1.44 has been deployed to devices yet.
+
+**Changed.**
+- `server/schedule-service.cjs` now resolves `/v1/stations/<id>/*` through `StationStore.resolveStation`: if the requested station has no `setup.json`, it falls back to the service's built station (`firstStationId`) without creating an empty directory. Secondary or restricted Jellyfin users on the same server now share the built broadcast schedule instead of failing with HTTP 503 ("Schedule not built yet").
+- Added a `ConnectionRoute` setting (`Auto (LAN -> Tailscale)`, `LAN only`, `Tailscale only`, defaulting to `Auto`) in `JellyfinClient.kt`, `DisplaySettings.kt`, `GuideActivity.kt`, `MainActivity.kt`, and `OfflineActivity.kt`. Tailscale hosts are matched by CGNAT (`100.64.0.0/10`) and `*.ts.net`.
+- When a TV is pinned to `Tailscale only` or `LAN only` and that route is unreachable, the Offline Screen (and Standalone retry screen) reports which route failed and shows a `SWITCH TO LAN` or `SWITCH TO TAILSCALE` pill button that switches route and retries immediately.
+
+**Half-done.**
+- `0.1.44 (45)` and the `server/schedule-service.cjs` fallback are verified by local build (`:app:assembleDebug`) and a local `resolveStation` smoke test, not yet verified on a TV or on the running Schedule Service container.
+
+**Next.**
+- Pull and rebuild the Schedule Service compose stack on the household server, then verify a secondary Jellyfin user gets HTTP 200 on `/v1/stations/<id>/setup`.
+- Push StaticGroot `0.1.44 (45)` to the Fire TV Stick and verify playback, the Settings route picker, and the Offline Screen route-switch pill.
+
 ## 2026-12-13 (Handover: where everything stands)
 
 **Shipped.**

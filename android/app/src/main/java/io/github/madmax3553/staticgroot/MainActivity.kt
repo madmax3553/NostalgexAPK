@@ -78,8 +78,11 @@ class MainActivity : Activity() {
         root.addView(status)
         Thread {
             try {
-                val activeUrl = JellyfinDiscovery.discover(saved.serverUrl, BuildConfig.DEFAULT_JELLYFIN_URLS)?.url
-                    ?: saved.serverUrl
+                val route = DisplaySettings(this).connectionRoute
+                val discovered = JellyfinDiscovery.discover(saved.serverUrl, BuildConfig.DEFAULT_JELLYFIN_URLS, route)?.url
+                val activeUrl = discovered
+                    ?: if (route == io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.AUTO) saved.serverUrl
+                    else throw java.io.IOException("${route.label} unreachable")
                 if (activeUrl != saved.serverUrl) {
                     Log.i(TAG, "DISCOVERY switched saved server URL to reachable address")
                     store.save(activeUrl, saved.accessToken, saved.userId)
@@ -106,15 +109,34 @@ class MainActivity : Activity() {
         else runOnUiThread { showRetry(saved, reason) }
     }
 
-    /** The server did not answer. Offer a retry, or sign-in, rather than a dead end. */
+    /** The server did not answer. Offer a retry, route switch if pinned, or sign-in, rather than a dead end. */
     private fun showRetry(saved: SessionStore.Saved, reason: String?) {
+        val displaySettings = DisplaySettings(this)
+        val route = displaySettings.connectionRoute
+        val alt = route.alternate()
         root.removeAllViews()
         root.addView(title("StaticGroot"))
         root.addView(TextView(this).apply {
             textSize = 18f
-            text = "Could not reach your Jellyfin server at ${saved.serverUrl}.\n${reason.orEmpty()}"
+            text = when (route) {
+                io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.TAILSCALE ->
+                    "Tailscale unavailable — switch to LAN?\n${reason.orEmpty()}"
+                io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.LAN ->
+                    "LAN unavailable — switch to Tailscale?\n${reason.orEmpty()}"
+                io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.AUTO ->
+                    "Could not reach your Jellyfin server at ${saved.serverUrl}.\n${reason.orEmpty()}"
+            }
             setPadding(0, 0, 0, dp(16))
         })
+        if (alt != null) {
+            root.addView(Button(this).apply {
+                text = if (alt == io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute.LAN) "Switch to LAN" else "Switch to Tailscale"
+                setOnClickListener {
+                    displaySettings.connectionRoute = alt
+                    resume(saved)
+                }
+            })
+        }
         root.addView(Button(this).apply {
             text = "Retry"
             setOnClickListener { resume(saved) }
@@ -175,7 +197,7 @@ class MainActivity : Activity() {
             text = getString(R.string.about_credit)
         })
         Thread {
-            val found = JellyfinDiscovery.discover(initialServer, BuildConfig.DEFAULT_JELLYFIN_URLS)
+            val found = JellyfinDiscovery.discover(initialServer, BuildConfig.DEFAULT_JELLYFIN_URLS, DisplaySettings(this).connectionRoute)
             if (found != null) {
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing) {

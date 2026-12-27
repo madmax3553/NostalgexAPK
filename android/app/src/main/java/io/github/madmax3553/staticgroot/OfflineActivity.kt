@@ -21,6 +21,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import io.github.madmax3553.staticgroot.jellyfin.ConnectionRoute
 import io.github.madmax3553.staticgroot.jellyfin.HttpUrlJellyfinHttp
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinClient
 import io.github.madmax3553.staticgroot.jellyfin.JellyfinDiscovery
@@ -51,6 +52,7 @@ class OfflineActivity : Activity() {
     private lateinit var player: ExoPlayer
     private lateinit var card: CardOverlay
     private lateinit var countdown: TextView
+    private lateinit var switchRoute: TextView
     private var attempt = 0
     private var nextCheckAt = 0L
     private var checking = false
@@ -89,6 +91,12 @@ class OfflineActivity : Activity() {
             typeface = resources.getFont(R.font.dmmono_regular)
         }
         val retry = pillButton(this, "RETRY NOW") { attempt = 0; check(manual = true) }
+        switchRoute = pillButton(this, "SWITCH TO LAN") {
+            val alt = displaySettings.connectionRoute.alternate() ?: return@pillButton
+            displaySettings.connectionRoute = alt
+            attempt = 0
+            check(manual = true)
+        }.apply { visibility = View.GONE }
         val service = pillButton(this, "SCHEDULE SERVICE") {
             ScheduleServiceDialog.show(this, SessionStore(this).lastServerUrl())
         }
@@ -97,6 +105,7 @@ class OfflineActivity : Activity() {
             gravity = Gravity.CENTER
             addView(countdown, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(28) })
             addView(retry, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+            addView(switchRoute, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
             addView(service)
         }
         root.addView(strip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -141,7 +150,27 @@ class OfflineActivity : Activity() {
     private fun render() {
         timeFormat.timeZone = displaySettings.displayTimeZone(AppSession.stationZone)
         card.time = timeFormat.format(Date(StationClock.nowMs())).uppercase(Locale.getDefault())
-        card.caption = if (building) "BUILDING THIS WEEK'S SCHEDULE" else "SCHEDULE SERVICE NOT REACHABLE"
+        val route = displaySettings.connectionRoute
+        when {
+            building -> {
+                card.caption = "BUILDING THIS WEEK'S SCHEDULE"
+                switchRoute.visibility = View.GONE
+            }
+            route == ConnectionRoute.TAILSCALE -> {
+                card.caption = "TAILSCALE UNAVAILABLE - SWITCH TO LAN?"
+                switchRoute.text = "SWITCH TO LAN"
+                switchRoute.visibility = View.VISIBLE
+            }
+            route == ConnectionRoute.LAN -> {
+                card.caption = "LAN UNAVAILABLE - SWITCH TO TAILSCALE?"
+                switchRoute.text = "SWITCH TO TAILSCALE"
+                switchRoute.visibility = View.VISIBLE
+            }
+            else -> {
+                card.caption = "SCHEDULE SERVICE NOT REACHABLE"
+                switchRoute.visibility = View.GONE
+            }
+        }
         card.invalidate()
         val left = ((nextCheckAt - SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)
         val next = if (checking) "CHECKING…" else "NEXT CHECK ${left / 60}:${"%02d".format(left % 60)}"
@@ -177,7 +206,9 @@ class OfflineActivity : Activity() {
         if (!settings.enabled) return State.UP // switched to Standalone Mode from this screen
         val saved = SessionStore(this).load() ?: return State.UP // signed out: the launch screen handles it
         return try {
-            val url = JellyfinDiscovery.discover(saved.serverUrl, BuildConfig.DEFAULT_JELLYFIN_URLS)?.url ?: saved.serverUrl
+            val route = displaySettings.connectionRoute
+            val discovered = JellyfinDiscovery.discover(saved.serverUrl, BuildConfig.DEFAULT_JELLYFIN_URLS, route)?.url
+            val url = discovered ?: if (route == ConnectionRoute.AUTO) saved.serverUrl else return State.DOWN
             val client = JellyfinClient(url, HttpUrlJellyfinHttp(4_000, 4_000), "offline-check", saved.accessToken, saved.userId)
             val shared = SharedStation(settings.resolveUrl(client.serverUrl), client.stationIdentity())
             AppSession.useStationTime(shared.syncClock(NorthAmericaTimeZone.zoneIds))

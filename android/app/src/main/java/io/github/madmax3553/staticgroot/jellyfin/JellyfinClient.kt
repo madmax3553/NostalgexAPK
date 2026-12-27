@@ -335,6 +335,23 @@ data class LibraryProbe(val counts: Map<String, Int>, val changed: Int)
 
 data class DiscoveredServer(val url: String, val name: String)
 
+/** Which network route to use when reaching Jellyfin and the Schedule Service. */
+enum class ConnectionRoute(val id: String, val label: String) {
+    AUTO("auto", "Auto (LAN -> Tailscale)"),
+    LAN("lan", "LAN only"),
+    TAILSCALE("tailscale", "Tailscale only");
+
+    fun alternate(): ConnectionRoute? = when (this) {
+        LAN -> TAILSCALE
+        TAILSCALE -> LAN
+        AUTO -> null
+    }
+
+    companion object {
+        fun fromId(id: String?): ConnectionRoute = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 /**
  * Finds a reachable Jellyfin server by probing candidate URLs (saved URL, build-configured LAN and
  * Tailscale URLs) and broadcasting Jellyfin's UDP discovery packet on port 7359.
@@ -346,6 +363,18 @@ object JellyfinDiscovery {
 
     fun firstConfiguredUrl(csv: String): String =
         csv.split(',').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+    /** Matches Tailscale CGNAT (100.64.0.0/10) and MagicDNS (*.ts.net) hosts. */
+    fun isTailscaleUrl(rawUrl: String): Boolean {
+        val host = runCatching {
+            java.net.URI(JellyfinClient.normalizeServerUrl(rawUrl)).host.orEmpty().lowercase()
+        }.getOrDefault("")
+        if (host.endsWith(".ts.net")) return true
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        return octets[0] == 100 && octets[1] in 64..127 && octets[2] in 0..255 && octets[3] in 0..255
+    }
 
     fun probe(rawUrl: String, timeoutMs: Int = 2500): DiscoveredServer? = runCatching {
         val trimmed = rawUrl.trim()
@@ -382,20 +411,33 @@ object JellyfinDiscovery {
         }
     }.getOrNull()
 
-    fun discover(preferredUrl: String = "", configuredUrlsCsv: String = ""): DiscoveredServer? {
-        val candidates = LinkedHashSet<String>()
+    fun discover(
+        preferredUrl: String = "",
+        configuredUrlsCsv: String = "",
+        route: ConnectionRoute = ConnectionRoute.AUTO,
+    ): DiscoveredServer? {
+        val all = LinkedHashSet<String>()
         if (preferredUrl.isNotBlank()) {
-            runCatching { candidates.add(JellyfinClient.normalizeServerUrl(preferredUrl)) }
+            runCatching { all.add(JellyfinClient.normalizeServerUrl(preferredUrl)) }
         }
         configuredUrlsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach {
-            runCatching { candidates.add(JellyfinClient.normalizeServerUrl(it)) }
+            runCatching { all.add(JellyfinClient.normalizeServerUrl(it)) }
+        }
+        val lan = all.filter { !isTailscaleUrl(it) }
+        val ts = all.filter { isTailscaleUrl(it) }
+        val candidates = when (route) {
+            ConnectionRoute.AUTO -> lan + ts
+            ConnectionRoute.LAN -> lan
+            ConnectionRoute.TAILSCALE -> ts
         }
         for (url in candidates) {
             probe(url)?.let { return it }
         }
-        val udp = udpDiscover()
-        if (udp != null) {
-            return probe(udp.url) ?: udp
+        if (route != ConnectionRoute.TAILSCALE) {
+            val udp = udpDiscover()
+            if (udp != null) {
+                return probe(udp.url) ?: udp
+            }
         }
         return null
     }
